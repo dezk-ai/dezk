@@ -2883,6 +2883,17 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         resumed = self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=False)
         self.assertNotIn('paused', resumed)
         self.assertEqual(resumed['due'], rfc3339(start + 600 + 3 * 3600))  # the two missed slots are skipped
+        # Run now moves a pending routine's due time to now; paused or foreign routines are refused.
+        self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=True)
+        self.assertIn('refused', self.user('schedule_run_now', conversation=conversation, schedule=proposed['id']))
+        self.user('schedule_pause', conversation=conversation, schedule=proposed['id'], paused=False)
+        with self.assertRaisesRegex(ProviderDenied, 'Content access denied'):
+            self.user('schedule_run_now', conversation=str(uuid4()), schedule=proposed['id'])
+        ran = self.user('schedule_run_now', conversation=conversation, schedule=proposed['id'])
+        self.assertEqual(ran['due'], rfc3339(self.now))
+        self.assertEqual([item['id'] for item in content.handle({'action': 'schedule.due'}, 300)], [proposed['id']])
+        content.handle({'action': 'schedule.wake', 'schedule': proposed['id'], 'request': str(uuid4())}, 300)
+        self.assertEqual(self.user('schedules', conversation=conversation)[0]['due'], rfc3339(self.now + 3600))
 
     def test_only_the_owner_edits_a_routine_and_a_woken_turn_keeps_its_prompt(self):
         """The edit applies from the next wake; the turn already

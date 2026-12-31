@@ -1,7 +1,7 @@
 ---
 name: migrate-from-grok
 description: "Migrate Grok Bot agents, memories, skills, routines, artifacts, and simple apps into Dezk from a workspace-wide export zip, single-bot zip, account JSON, or browser sign-in."
-version: 1.1.3
+version: 1.1.4
 author: Dezk
 license: MIT
 metadata:
@@ -108,6 +108,8 @@ When a migrated memory exceeds these limits (real Grok exports often reach 19 to
 ## Step 5: Convert skills, pages, and simple apps
 
 - Review converted `SKILL.md` folders under `skills-out/` (`<= 64 KiB` each) and tell the member which ones belong as personal skills and which should be shared with their team.
+- For each converted skill the member wants as a personal skill, call `personal_skills.draft` with its `name`, one-sentence `description`, and full `SKILL.md` text so they get a 1-click **Save** card under your reply (never say a skill is installed while it only sits in `skills-out/`).
+- If `convert-skills` sets `uses_curl: true`, rewrite any `curl` or `wget` step to use `web_search` (for public web info such as weather or news) or Python `urllib.request` (for allowlisted HTTP endpoints) before calling `personal_skills.draft`, because Dezk computers do not ship `curl` or `wget`.
 - For Grok Pages or Studio visuals, convert read-only dashboards to **`.page.json`** using the `dashboard` skill and show them with `file.show`.
 - For stateful Grok Bot Apps, check `app_issues` in `report.json` and use `build-and-share-app`:
   - port Postgres schemas to SQLite on the computer (or connect to a company database over an internal network);
@@ -121,6 +123,7 @@ Never recreate a routine blindly from cached config:
 - **Skip** every routine with status `retired`, `paused`, or `stale-enabled` (even when raw config says `enabled: true`).
 - **Ask for explicit confirmation** on every `unverified` routine before calling `cronjob_manage`.
 - Create each agent's routines inside **that newly created agent** (after the member clicks **Create agent** and **Open agent**), not on `Assistant`.
+- After creating a routine, remind the member they can test-fire it immediately with **Run now** in the agent's Routines panel.
 - Move any routine prompt longer than **2,000 UTF-8 bytes** (or multi-step procedure) into a `SKILL.md` skill and reference it from the short routine prompt.
 - Start migrated routines in **draft or read-only shadow mode** beside Grok Bot for 1 to 2 weeks.
 - For **event-driven routines** (Slack, Teams, GitHub, email, Linear, Sentry, PagerDuty, webhooks), explain that Dezk routines are schedule-based today and offer two plans:

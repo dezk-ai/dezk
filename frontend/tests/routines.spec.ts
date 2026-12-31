@@ -83,9 +83,13 @@ test('the owner pauses and resumes a repeating routine; a one-time one has no pa
   await shell(page);
   await page.evaluate(() => {
     const w = window as any;
-    w.pauseCalls = []; w.failNext = false;
+    w.pauseCalls = []; w.runCalls = []; w.failNext = false;
     w.routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'), {
       add: () => {}, cancel: async () => {},
+      run: async (conversation: string, id: string) => {
+        if (w.failNext) { w.failNext = false; throw new Error('uncertain'); }
+        w.runCalls.push({conversation, id});
+      },
       pause: async (conversation: string, id: string, paused: boolean) => {
         if (w.failNext) { w.failNext = false; throw new Error('uncertain'); }
         w.pauseCalls.push({conversation, id, paused});
@@ -96,12 +100,16 @@ test('the owner pauses and resumes a repeating routine; a one-time one has no pa
       {id: 'news', prompt: 'Summarize the news', due: '2027-03-15T14:00:00Z'}]);
   });
   const list = page.locator('#chat-schedule-list');
+  await expect(list.getByRole('button', {name: 'Run routine now: Prepare the client brief'})).toBeEnabled();
+  await list.getByRole('button', {name: 'Run routine now: Prepare the client brief'}).click();
+  expect(await page.evaluate(() => (window as any).runCalls)).toEqual([{conversation: 'one', id: 'brief'}]);
   await expect(list.getByRole('button', {name: /^Pause routine/})).toHaveCount(1);
   await list.getByRole('button', {name: 'Pause routine: Prepare the client brief'}).click();
   expect(await page.evaluate(() => (window as any).pauseCalls)).toEqual([{conversation: 'one', id: 'brief', paused: true}]);
   await page.evaluate(() => (window as any).routines.update('one', [
     {id: 'brief', prompt: 'Prepare the client brief', due: '2027-03-15T13:00:00Z', every_seconds: 86400,
      paused: '2027-03-14T15:00:00Z'}]));
+  await expect(list.getByRole('button', {name: 'Run routine now: Prepare the client brief'})).toBeDisabled();
   await expect(page.locator('.chat-schedule.paused .routine-when')).toContainText('Paused · ');
   await expect(page.locator('.routine-paused')).toContainText('It does not run until you resume it; times it missed are skipped.');
   await page.evaluate(() => { (window as any).failNext = true; });
@@ -125,6 +133,7 @@ test('the owner edits a routine after a host preview; Cancel sends nothing (issu
       add: () => {}, cancel: async () => {}, pause: async () => {},
       preview: async (conversation: string, id: string, spec: any, zone: string) => {
         w.previews.push({conversation, id, spec, zone});
+        if (w.delayPreview) await new Promise(resolve => setTimeout(resolve, 600));
         if (w.paused && !spec.every && !spec.calendar) return {saved: false,
           refused: 'A paused routine must keep repeating. Resume it first, or cancel it.', field: 'every'};
         if (spec.every === 60) return {saved: false, refused: 'Schedule interval is out of bounds.', field: 'every'};
@@ -168,6 +177,14 @@ test('the owner edits a routine after a host preview; Cancel sends nothing (issu
   expect(await page.evaluate(() => (window as any).saves)).toEqual([{conversation: 'one', id: 'brief', revision: 3,
     spec: {prompt: 'Prepare the client brief and the agenda', name: '', every: 7200, due: '2027-03-15T09:00:00'},
     zone: 'America/New_York'}]);
+  // Save works on the first click while a debounced preview is still in flight.
+  await page.evaluate(() => { (window as any).delayPreview = true; });
+  await editButton.click();
+  await form.getByLabel('Task').fill('Save during preview');
+  await form.getByRole('button', {name: 'Save'}).click();
+  await expect(form).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).saves.length)).toBe(2);
+  await page.evaluate(() => { (window as any).delayPreview = false; });
   // A refusal can name a field that the selected schedule kind does not render.
   await page.evaluate(() => {
     const w = window as any; w.paused = true;
@@ -181,7 +198,7 @@ test('the owner edits a routine after a host preview; Cancel sends nothing (issu
   await expect(form.getByRole('button', {name: 'Save'})).toBeDisabled();
   await expect(form.getByLabel('Task')).toHaveValue('Prepare the client brief');
   await form.getByRole('button', {name: 'Cancel'}).click();
-  expect(await page.evaluate(() => (window as any).saves.length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).saves.length)).toBe(2);
 
 });
 

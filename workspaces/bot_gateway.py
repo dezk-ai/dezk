@@ -631,6 +631,14 @@ class BotGateway:
         return self.content({'action': 'schedule_pause', 'cookie': cookie, 'conversation': conversation,
                              'schedule': schedule, 'paused': paused})
 
+    def schedule_run_now(self, cookie, conversation, schedule):
+        """Run a pending routine on the next scheduler poll."""
+        _session(cookie)
+        identifier(conversation)
+        identifier(schedule)
+        return self.content({'action': 'schedule_run_now', 'cookie': cookie, 'conversation': conversation,
+                             'schedule': schedule})
+
     def schedule_preview(self, cookie, conversation, schedule, spec, timezone):
         """What an edit of the owner's routine would leave, unsaved."""
         _session(cookie)

@@ -51,6 +51,7 @@ class DispatchMixin:
         'schedules': (frozenset({'action', 'cookie', 'conversation'}),),
         'schedule_cancel': (frozenset({'action', 'cookie', 'conversation', 'schedule'}),),
         'schedule_pause': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'paused'}),),
+        'schedule_run_now': (frozenset({'action', 'cookie', 'conversation', 'schedule'}),),
         # The owner edits a routine in place, after a preview.
         'schedule_preview': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'spec', 'timezone'}),),
         'schedule_edit': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
@@ -183,7 +184,7 @@ class DispatchMixin:
             'bots', 'bot_create', 'bot_update', 'bot_catalog_skills', 'bot_own_browser', 'bot_job_spend', 'bot_delete',
             'bot_share', 'bot_unshare', 'turn_bot', 'bot_proposal', 'bot_proposal_decide')},
         **{name: '_handle_schedule_action' for name in (
-            'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_room',
+            'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_run_now', 'schedule_room',
             'schedule_preview', 'schedule_edit')},
         **{name: '_handle_bot_personal_skill_action' for name in (
             'bot_personal_skills', 'bot_personal_select', 'bot_personal_remove', 'personal_skill_forget')},

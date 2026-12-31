@@ -97,7 +97,7 @@ class BotToolTests(TestCase):
                 zf.writestr('grok-workspace-backup/bots/news/memory.md', big_mem)
                 zf.writestr('grok-workspace-backup/bots/news/README.md', 'Partial backup; confirm in direct export.\n')
                 zf.writestr('grok-workspace-backup/bots/news/skills/daily-digest.md',
-                            '# Daily Digest\n\n1. Fetch https://status.example.net/feed\n')
+                            '# Daily Digest\n\n1. Fetch https://status.example.net/feed with `curl`\n')
                 zf.writestr('grok-workspace-backup/bots/other/skills/daily-digest.md',
                             '# Other Digest\n\n1. Check https://other.example.net/feed\n')
                 long_stem = 'a' * 48
@@ -200,6 +200,8 @@ class BotToolTests(TestCase):
             self.assertTrue(all(len(s['name']) <= 48 for s in skills))
             by_name = {s['name']: s for s in skills}
             self.assertIn('daily-digest', by_name)
+            self.assertTrue(by_name['daily-digest']['uses_curl'])
+            self.assertIn('do not include `curl`', Path(by_name['daily-digest']['path']).read_text())
             self.assertIn('name: daily-digest', Path(by_name['daily-digest']['path']).read_text())
             # Consecutive inspections into the same staged dir must not retain stale skills from an earlier archive.
             archive2 = root / 'second.zip'

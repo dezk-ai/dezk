@@ -166,6 +166,7 @@ export function RoutineEditor({title, initial, kinds, window: hasWindow = false,
     'aria-describedby': !shown.checking && shown.field === field ? `${id}-${field}-error` : undefined});
   const submitForm = async () => {
     if (locked.current || conflict) return;
+    ++serial.current;
     locked.current = true; setSaving(true); setProblem('');
     try {
       const result = await submit(form);
@@ -270,7 +271,7 @@ export function RoutineEditor({title, initial, kinds, window: hasWindow = false,
     </div>}
     {problem && <p className="field-error" role="alert">{problem}</p>}
     <div className="routine-edit-actions">
-      <button type="submit" disabled={saving || !!conflict || (check ? shown.checking || !shown.summary : false)}>{saving ? 'Saving…' : submitLabel}</button>
+      <button type="submit" disabled={saving || !!conflict || (check ? !shown.checking && !shown.summary : false)}>{saving ? 'Saving…' : submitLabel}</button>
       <button type="button" className="secondary" disabled={saving} onClick={() => close(false)}>Cancel</button>
     </div>
   </form>;

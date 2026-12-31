@@ -792,6 +792,18 @@ class ScheduleAndMessageMixin:
             result = self.schedule_room(owner, request)
         elif action in ('schedule_preview', 'schedule_edit'):
             result = self._edit_schedule(action, owner, request)
+        elif action == 'schedule_run_now':
+            from ..schedule_store import ScheduleRefused
+            room_approved = (self.rooms is None
+                             or self.rooms.relay_state(request['schedule']) in (None, 'active'))
+            try:
+                result = self.schedules.run_now(
+                    owner, request['conversation'], request['schedule'], now=self.wall(),
+                    room_approved=room_approved)
+            except ScheduleRefused as exc:
+                result = {'refused': str(exc)}
+            else:
+                self.changed(owner, request['conversation'])
         elif action == 'schedule_pause':
             # ADR 0042, 2026-10-12: only the owner pauses or resumes a routine.
             result = self.schedules.pause(owner, request['conversation'], request['schedule'], request['paused'],
