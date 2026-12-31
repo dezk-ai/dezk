@@ -2,8 +2,10 @@
 from copy import deepcopy
 import json
 import os
+import socket
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -98,6 +100,26 @@ class DesktopRetirementTests(unittest.TestCase):
             with patch.object(Path, 'read_text', side_effect=AssertionError('whole console read')):  # An internal issue
                 self.assertTrue(self.backend.flush_browser(self.state))
             self.assertEqual(len(flush.calls), 3)
+            # A start asks a relay on its fixed port when the console lost its marker: only an accepted
+            # connection counts, and a missing socket does not.
+            jail.mkdir()
+            self.assertFalse(DesktopBackend.relay_listens(self.backend, self.state, 5900))
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(jail / 'browser.vsock'))
+                listener.listen(2)
+                asked = []
+
+                def answer():
+                    for reply in (b'OK 1073741824\n', b''):
+                        with listener.accept()[0] as peer:
+                            asked.append(peer.recv(64))
+                            peer.sendall(reply)
+                thread = threading.Thread(target=answer)
+                thread.start()
+                self.assertIs(DesktopBackend.relay_listens(self.backend, self.state, 5900), True)
+                self.assertIs(DesktopBackend.relay_listens(self.backend, self.state, 5000), False)
+                thread.join(5)
+            self.assertEqual(asked, [b'CONNECT 5900\n', b'CONNECT 5000\n'])
 
     def test_failed_or_missing_browser_flush_does_not_raise(self):
         with tempfile.TemporaryDirectory() as directory:

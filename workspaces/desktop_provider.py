@@ -556,9 +556,9 @@ class DesktopBackend(BrowserBackend):
         EncryptedJailerBackend.start(self, state)
         step('vm_start')
         if state.get('boot_mode') != 'automated':
-            self.wait_console(state, 'DESKTOP_RELAY_READY', timeout=35)
+            self.wait_console(state, 'DESKTOP_RELAY_READY', timeout=35, probe=lambda: self.relay_listens(state, 5900))
         step('desktop_relay')
-        self.wait_console(state, 'BROWSER_RELAY_READY', timeout=35)
+        self.wait_console(state, 'BROWSER_RELAY_READY', timeout=35, probe=lambda: self.relay_listens(state, 5000))
         step('browser_relay')
         def retain(process):
             # Failed readiness must retain the original child handle so
@@ -584,6 +584,17 @@ class DesktopBackend(BrowserBackend):
         step('started_hooks')
         logging.getLogger(__name__).warning('Boot steps: generation=%s %s', state.get('generation'),
                                             json.dumps(steps, separators=(',', ':')))
+
+    def relay_listens(self, state, port):
+        """Whether a relay of the guest accepts a connection on its fixed port. The guest writes the console marker
+        too, so this answer is worth the same: a readiness hint, never an authority."""
+        from .unix_peer import connect_jail_socket
+        try:
+            with connect_jail_socket(self.jail(state) / 'browser.vsock', timeout=2) as connection:
+                connection.sendall(f'CONNECT {port}\n'.encode())
+                return connection.recv(3) == b'OK '
+        except (OSError, ProviderDenied):
+            return False
 
     def prepare_stop(self, state):
         """Flush browser UX state while the current journal still reads running."""
