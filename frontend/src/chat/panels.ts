@@ -141,6 +141,13 @@ export function mountChatPanels(ctx: ChatContext) {
       await ctx.transport.request('schedule_pause', {conversation: owner, schedule: id, paused});
       if (isEpochActive(state.machine, attempt)) await refreshSchedules(attempt);
     },
+    run: async (owner, id) => {
+      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+      const attempt = state.machine.epoch;
+      const result = await ctx.transport.request<{refused?: string}>('schedule_run_now', {conversation: owner, schedule: id});
+      if (result?.refused) throw new Error(result.refused);
+      if (isEpochActive(state.machine, attempt)) await refreshSchedules(attempt);
+    },
     // The owner previews an edit, then saves it from the revision the form shows.
     preview: async (owner, id, spec, timezone) => {
       if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');

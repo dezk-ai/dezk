@@ -97,7 +97,7 @@ class BotToolTests(TestCase):
                 zf.writestr('grok-workspace-backup/bots/news/memory.md', big_mem)
                 zf.writestr('grok-workspace-backup/bots/news/README.md', 'Partial backup; confirm in direct export.\n')
                 zf.writestr('grok-workspace-backup/bots/news/skills/daily-digest.md',
-                            '# Daily Digest\n\n1. Fetch https://status.example.net/feed\n')
+                            '# Daily Digest\n\n1. Fetch https://status.example.net/feed with `curl`\n')
                 zf.writestr('grok-workspace-backup/bots/other/skills/daily-digest.md',
                             '# Other Digest\n\n1. Check https://other.example.net/feed\n')
                 long_stem = 'a' * 48
@@ -200,15 +200,21 @@ class BotToolTests(TestCase):
             self.assertTrue(all(len(s['name']) <= 48 for s in skills))
             by_name = {s['name']: s for s in skills}
             self.assertIn('daily-digest', by_name)
+            self.assertTrue(by_name['daily-digest']['uses_curl'])
+            self.assertIn('do not include `curl`', Path(by_name['daily-digest']['path']).read_text())
             self.assertIn('name: daily-digest', Path(by_name['daily-digest']['path']).read_text())
             # Consecutive inspections into the same staged dir must not retain stale skills from an earlier archive.
             archive2 = root / 'second.zip'
             with zipfile.ZipFile(archive2, 'w') as zf:
                 zf.writestr('grok-workspace-backup/bots/ops/agent.md', '# Ops\nCheck alerts.\n')
-                zf.writestr('grok-workspace-backup/bots/ops/skills/triage.md', '# Triage\nCheck severity.\n')
+                zf.writestr('grok-workspace-backup/bots/ops/skills/triage.md',
+                            '\r\n---\r\nname: triage\r\ndescription: "Triage."\r\n---\r\n# Triage\r\ncurl https://example.net\r\n')
             mod.inspect_archive(archive2, staged)
             skills2 = mod.convert_skills(staged, root / 'skills-out-2')
             self.assertEqual([s['name'] for s in skills2], ['triage'])
+            self.assertTrue(skills2[0]['uses_curl'])
+            self.assertTrue(Path(skills2[0]['path']).read_text().startswith('---\nname: triage'))
+            self.assertIn('do not include `curl`', Path(skills2[0]['path']).read_text())
             bomb = root / 'bomb.zip'
             with zipfile.ZipFile(bomb, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr('big.md', 'a' * (mod.MAX_ENTRY_BYTES + 10))

@@ -932,6 +932,28 @@ class ScheduleStore:
                     self.records.execute(ScheduleOperation.PAUSE_UPDATE_3, (following, identifier))
         return self.view(self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone())
 
+    @stored()
+    def run_now(self, owner, conversation, identifier, now=None, *, room_approved=True):
+        """Move a pending unpaused routine's due time to now so the scheduler wakes it on the next poll."""
+        owner = self._owner(owner)
+        _uuid(conversation, 'conversation')
+        _uuid(identifier, 'identifier')
+        now = time.time() if now is None else now
+        with self.records.transaction():
+            row = self.records.execute(
+                ScheduleOperation.OWNED_SELECT,
+                (identifier, owner['tenant'], owner['subject'], conversation)).fetchone()
+            if row is None:
+                raise ProviderDenied('Schedule not found.')
+            if row['paused_at'] is not None:
+                raise ScheduleRefused('Resume this routine before running it now.')
+            if row['stopped_reason'] is not None and row['stopped_reason'] != 'computer-not-started':
+                raise ScheduleRefused('This routine is stopped and cannot run right now.')
+            if not room_approved:
+                raise ScheduleRefused('Approve the room before running this routine now.')
+            self.records.execute(ScheduleOperation.RUN_NOW_UPDATE, (min(row['due'], now), identifier))
+        return self.view(self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone())
+
     def _edited(self, row, spec, timezone, now):
         """The bounds of an owner's edit: those of a proposal,
         checked from now, for the owner's prompt, timing and zone. The routine

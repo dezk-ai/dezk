@@ -180,6 +180,7 @@ class ScheduleOperation(Enum):
         "UPDATE schedules SET state='expired', reason='ended-while-paused', ended_at=%s,\n                   "
         '     paused_at=NULL WHERE id=%s')
     PAUSE_UPDATE_3 = 'UPDATE schedules SET due=%s, paused_at=NULL WHERE id=%s'
+    RUN_NOW_UPDATE = 'UPDATE schedules SET due=%s, stopped_reason=NULL, stopped_at=NULL WHERE id=%s'
     OWNED_SELECT = (
         'SELECT * FROM schedules WHERE id=%s AND tenant=%s AND subject=%s AND conversation=%s AND '
         "state='pending'")

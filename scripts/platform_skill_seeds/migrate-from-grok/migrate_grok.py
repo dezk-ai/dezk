@@ -713,8 +713,15 @@ def convert_skills(staged_dir: Path, dest_dir: Path) -> list[dict]:
         title_match = re.search(r'^#\s+(.+)$', body, re.M)
         title = title_match.group(1).strip() if title_match else skill_name.replace('-', ' ').title()
         desc = f'Migrated workflow for {title}.'
-        if body.lstrip().startswith('---\n'):
-            skill_text = body
+        uses_curl = bool(re.search(r'\b(?:curl|wget)\b', body, re.I))
+        note = ('> Note: Dezk computers do not include `curl` or `wget`; use `web_search` for public '
+                'web information or Python (`urllib.request`) for allowlisted HTTP endpoints.\n\n')
+        if body.lstrip().startswith(('---\n', '---\r\n')):
+            skill_text = body.lstrip()
+            if uses_curl and 'do not include `curl`' not in skill_text:
+                end_front = re.match(r'^---\r?\n.*?\r?\n---\r?\n\s*', skill_text, re.S)
+                if end_front:
+                    skill_text = skill_text[:end_front.end()] + note + skill_text[end_front.end():]
         else:
             front = (
                 f'---\n'
@@ -726,13 +733,13 @@ def convert_skills(staged_dir: Path, dest_dir: Path) -> list[dict]:
                 f'    keywords: [{skill_name.replace("-", " ")}]\n'
                 f'---\n\n'
             )
-            skill_text = front + body
+            skill_text = front + (note if uses_curl else '') + body
         size = len(skill_text.encode('utf-8'))
         target = dest_dir / skill_name / 'SKILL.md'
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(skill_text, encoding='utf-8')
         results.append({'name': skill_name, 'source': str(rel), 'path': str(target),
-                        'bytes': size, 'over_64kib': size > SKILL_FILE_LIMIT})
+                        'bytes': size, 'over_64kib': size > SKILL_FILE_LIMIT, 'uses_curl': uses_curl})
     return results
 
 

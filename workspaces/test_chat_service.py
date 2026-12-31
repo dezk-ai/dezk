@@ -320,6 +320,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         if request['action'] == 'schedule_cancel':
             self.canceled_schedules = getattr(self, 'canceled_schedules', []) + [request['schedule']]
             return True
+        if request['action'] == 'schedule_run_now':
+            self.run_now_schedules = getattr(self, 'run_now_schedules', []) + [request['schedule']]
+            return {'id': request['schedule'], 'due': '2026-12-31T00:00:00Z'}
         if request['action'] in ('schedule_preview', 'schedule_edit'):
             self.schedule_edits = getattr(self, 'schedule_edits', []) + [
                 {key: value for key, value in request.items() if key != 'cookie'}]
@@ -2455,8 +2458,14 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             with self.subTest(action=action, body=bad):
                 self.assertIn((await self.post(action, bad)).status, (400, 404))
         self.assertEqual(len(self.schedule_edits), 2)
+        run_now = await self.post('schedule_run_now', {'conversation': self.conversation, 'schedule': SCHEDULE})
+        self.assertEqual(run_now.status, 200)
+        self.assertEqual(self.run_now_schedules, [SCHEDULE])
+        bad_run = await self.post('schedule_run_now', {'conversation': self.conversation, 'schedule': 'not-a-uuid'})
+        self.assertIn(bad_run.status, (400, 404))
         self.allowed = False
         self.assertEqual((await self.post('schedule_edit', {**body, 'revision': 2})).status, 403)
+        self.assertEqual((await self.post('schedule_run_now', {'conversation': self.conversation, 'schedule': SCHEDULE})).status, 403)
 
 
     async def test_attached_skills_remind_select_and_detach(self):
