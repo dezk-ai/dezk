@@ -2407,6 +2407,13 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         seen_create = self.user('bot_proposal', proposal=create['id'])
         self.assertEqual((seen_create['kind'], seen_create['proposed_name'], seen_create['icon']),
                          ('create', 'Analyst', 'chart'))
+        for index in range(15):
+            extra = self.model.content(grant, 'bot.propose_create', name=f'Extra {index}',
+                                       instructions='Track notes.', icon=None, reason='Imported.')
+            self.assertEqual(extra['state'], 'pending')
+        self.assertEqual(self.model.content(grant, 'bot.propose_create', name='Overflow',
+                                            instructions='Track notes.', icon=None, reason='Imported.'),
+                         {'refused': 'too-many-pending'})
         seen = self.user('bot_proposal', proposal=proposed['id'])
         self.assertEqual((seen['state'], seen['proposed']), ('pending', 'Answer in one short paragraph.'))
         bot = seen['bot']
