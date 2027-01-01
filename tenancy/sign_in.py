@@ -451,7 +451,8 @@ class SessionLimitMiddleware:
             if should_enforce or pending:
                 from .sign_in_step import step_required
                 if step_required(request):
-                    request.session['_pending_concurrent_limit'] = True
+                    if not pending:
+                        request.session['_pending_concurrent_limit'] = True
                 else:
                     request.session.pop('_pending_concurrent_limit', None)
                     if not request.session.session_key or request.session.modified:

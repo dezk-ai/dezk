@@ -108,6 +108,7 @@ class SessionStore(DatabaseSessionStore):
         super().flush()
 
     def cycle_key(self):
+        self._rotated_metadata = None
         old_key = self.session_key
         if old_key:
             snapshot = (
@@ -141,6 +142,8 @@ class SessionStore(DatabaseSessionStore):
             if isinstance(rotated, dict):
                 kwargs['create_defaults'] = {**rotated, **defaults}
             model.objects.update_or_create(session_key=self.session_key, **kwargs)
+            if isinstance(rotated, dict):
+                self._rotated_metadata = None
         else:
             model.objects.filter(session_key=self.session_key).delete()
 

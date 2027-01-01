@@ -72,26 +72,28 @@ def enforce_concurrent_limit(member, *, keep_session_key, on_evict=None):
     from publication.authority_changes import record_changes
     from .alert_views import end_alerts
     from .models import Membership, SessionMembership
+    from .session_store import SessionStore
+    alias = SessionStore._db_alias()
     now = timezone.now()
     with transaction.atomic():
         if Membership.objects.select_for_update().filter(pk=member.pk).first() is None:
             return 0
         live_rows = list(
-            SessionMembership.objects.select_for_update()
+            SessionMembership.objects.using(alias).select_for_update()
             .filter(membership=str(member.pk))
             .order_by('created_at', 'public_id')
         )
         if not live_rows:
             return 0
         existing_keys = set(
-            Session.objects.filter(
+            Session.objects.using(alias).filter(
                 session_key__in=[row.session_key for row in live_rows],
                 expire_date__gt=now,
             ).values_list('session_key', flat=True)
         )
         stale_keys = [row.session_key for row in live_rows if row.session_key not in existing_keys]
         if stale_keys:
-            SessionMembership.objects.filter(session_key__in=stale_keys).delete()
+            SessionMembership.objects.using(alias).filter(session_key__in=stale_keys).delete()
         active_rows = [row for row in live_rows if row.session_key in existing_keys]
         kept_present = any(row.session_key == keep_session_key for row in active_rows)
         excess = len(active_rows) + (0 if kept_present else 1) - limit
@@ -104,8 +106,8 @@ def enforce_concurrent_limit(member, *, keep_session_key, on_evict=None):
         evict_ids = [str(row.public_id) for row in candidates]
         if callable(on_evict):
             on_evict(limit, evict_ids)
-        SessionMembership.objects.filter(session_key__in=evict_keys).delete()
-        deleted, _ = Session.objects.filter(session_key__in=evict_keys).delete()
+        SessionMembership.objects.using(alias).filter(session_key__in=evict_keys).delete()
+        deleted, _ = Session.objects.using(alias).filter(session_key__in=evict_keys).delete()
         record_changes([member.organization_id], 'session')
 
         def _notify():

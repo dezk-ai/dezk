@@ -7,8 +7,10 @@ from django.db import migrations, models
 
 
 def populate_session_membership_fields(apps, schema_editor):
+    from django.contrib.sessions.backends.db import SessionStore as DatabaseSessionStore
     SessionMembership = apps.get_model('tenancy', 'SessionMembership')
     Session = apps.get_model('sessions', 'Session')
+    decoder = DatabaseSessionStore()
     batch_size = 500
     chunk = []
     for row in SessionMembership.objects.filter(public_id__isnull=True).iterator(chunk_size=batch_size):
@@ -22,26 +24,33 @@ def populate_session_membership_fields(apps, schema_editor):
 
     def _flush_expiry_chunk(rows):
         keys = [row.session_key for row in rows]
-        expiries = dict(
-            Session.objects.filter(session_key__in=keys).values_list('session_key', 'expire_date')
-        )
-        updated = []
+        sessions = {
+            key: (expire_date, session_data)
+            for key, expire_date, session_data in Session.objects.filter(session_key__in=keys)
+            .values_list('session_key', 'expire_date', 'session_data')
+        }
+        updated_expiry = []
+        updated_created = []
         for row in rows:
-            fields = []
-            expire_date = expiries.get(row.session_key)
+            entry = sessions.get(row.session_key)
+            if entry is None:
+                continue
+            expire_date, session_data = entry
             if expire_date is not None:
                 row.expires_at = expire_date
-                fields.append('expires_at')
-            if row.last_seen is not None:
-                row.created_at = datetime.fromtimestamp(row.last_seen, tz=dt_timezone.utc)
-                fields.append('created_at')
-            elif expire_date is not None:
-                row.created_at = expire_date
-                fields.append('created_at')
-            if fields:
-                updated.append(row)
-        if updated:
-            SessionMembership.objects.bulk_update(updated, ['expires_at', 'created_at'], batch_size=batch_size)
+                updated_expiry.append(row)
+            try:
+                decoded = decoder.decode(session_data)
+            except Exception:
+                decoded = None
+            auth_at = decoded.get('auth_at') if isinstance(decoded, dict) else None
+            if type(auth_at) in (int, float):
+                row.created_at = datetime.fromtimestamp(auth_at, tz=dt_timezone.utc)
+                updated_created.append(row)
+        if updated_expiry:
+            SessionMembership.objects.bulk_update(updated_expiry, ['expires_at'], batch_size=batch_size)
+        if updated_created:
+            SessionMembership.objects.bulk_update(updated_created, ['created_at'], batch_size=batch_size)
 
     chunk = []
     for row in SessionMembership.objects.filter(expires_at__isnull=True).iterator(chunk_size=batch_size):
