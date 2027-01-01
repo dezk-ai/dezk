@@ -1,6 +1,7 @@
 """World orchestration and guardian ownership; OS drivers are explicit fakes."""
 from dataclasses import replace
 import threading
+import time
 from unittest import TestCase, skipUnless, mock
 from uuid import uuid4
 
@@ -339,6 +340,50 @@ class NodeWorldTests(HostnameParentFixture, TestCase):
         self.assertEqual(sorted(key[1] for key in self.world.states), [2])
         self.assertEqual(renewed, [2])
         self.assertTrue(self.world.ready)
+        # Stops that wait for the lock do not delay a new document: on a busy server seven stops of
+        # seconds each held it until the applied document had expired, and every running turn ended.
+        order, holding, release = [], threading.Event(), threading.Event()
+        def slow_fence(state):
+            order.append(state['generation'])
+            holding.set()
+            release.wait(5)
+        install = self.node.install
+        def recorded_install(raw, network):
+            order.append('document')
+            return install(raw, network)
+        self.now += 5
+        self.source.current.return_value = self.document(revision=3).encode()
+        stops = [threading.Thread(target=self.world.fence, args=({**self.state, 'generation': number},))
+                 for number in (2, 3, 4)]
+        self.world.states.update({(self.owner['workspace'], number): {**self.state, 'generation': number}
+                                  for number in (3, 4)})
+        refresh = threading.Thread(target=self.world.refresh)
+        with (mock.patch.object(self.network, 'fence', side_effect=slow_fence),
+              mock.patch.object(self.node, 'install', side_effect=recorded_install)):
+            for thread in (*stops, refresh):
+                thread.start()
+                self.assertTrue(holding.wait(2))
+                time.sleep(.05)  # each thread reaches the lock before the next one starts
+            release.set()
+            for thread in (*stops, refresh):
+                thread.join(5)
+        self.assertEqual(order[:2], [2, 'document'])
+        self.assertEqual(self.node.applied().revision, 3)
+        # An unchanged document needs no lock, so a check never waits for a stop.
+        with self.world.lock:
+            unchanged = threading.Thread(target=self.world.refresh)
+            unchanged.start()
+            unchanged.join(2)
+            self.assertFalse(unchanged.is_alive())
+            # A wait inside a nested hold frees the lock, so the last start can end.
+            def last_start():
+                with self.world.lock:
+                    self.world._starts_done.notify_all()
+            with self.world.lock, self.world._starts_done:
+                ending = threading.Thread(target=last_start)
+                ending.start()
+                self.assertTrue(self.world._starts_done.wait(timeout=2))
+            ending.join(2)
 
     def test_offline_policy_does_not_prevent_guest_boot_or_open_network(self):
         from dataclasses import replace

@@ -253,6 +253,10 @@ class NodeDispatchTests(NodeDispatchFixture):
             request = {'action': 'admit', 'claim': self.claim, 'run_deadline': 1120, **changes}
             with self.subTest(changes=changes), self.assertRaises(ProviderDenied):
                 self.client.call(request)
+        # An ended run names the limit that ended it, so the log tells a late node document from a late renewal.
+        self.now += 29_800
+        with self.assertRaisesRegex(ProviderDenied, 'authority ended: grant'):
+            self.core.handle({'action': 'check', 'run': self.claim['slot']}, os.getuid())
 
 
     def test_reader_cannot_mutate_and_old_publication_is_refused(self):
