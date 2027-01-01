@@ -512,9 +512,12 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
                           for sequence, (name, arguments) in enumerate(calls)]
                 transport = BatchTransport([completed(*events), completed(text_event('From the model.'))])
                 broker = turn.broker(transport, host_tools=tools)
+                # Only a computer that stores the formula results of a shown Excel file gets that sentence.
+                broker.file_results = case == 'shown'
                 first = turn.request()
                 terminal = await broker.respond_v2('trusted', first, deliver=turn.deliver)
                 self.assertEqual(terminal['outcome'], 'tool_results_required')
+                self.assertEqual('calculates its formulas' in json.dumps(transport.calls[0][0]), case == 'shown')
                 for event in events:
                     broker.call_tool('trusted', {
                         'operation': 'tool.call', 'schema': 1, 'request': first['request'], 'round': 1,

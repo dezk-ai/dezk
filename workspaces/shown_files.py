@@ -367,8 +367,8 @@ FILE_SHOW_DECLARATION = {'type': 'function', 'function': {
         'of your own. When the check fails, the result lists the type errors and the page-kit declarations. '
         'To change a file that you showed, edit it and show the same path again: the member sees a new version beside the chat. '
         'Its content is not returned to you. '
-        'When this file completes the work, also give answer: the file is shown and your turn ends with that text, '
-        'with no other step.'),
+        'Show several files in one step, with one call for each. When the files complete the work, also give answer with '
+        'the last or only one: they are shown and your turn ends with that text, with no other step.'),
     'parameters': {'type': 'object', 'properties': {
         'path': {'type': 'string', 'description': 'Workspace file path, relative to your home or absolute under it.'},
         'title': {'type': 'string', 'description': 'Optional short caption for the member.'},
@@ -385,8 +385,14 @@ FILE_SHOW_GUIDANCE = (
     '\n\n# Showing finished files\n'
     'When you finish a file the member asked for, such as a document, chart, diagram, page or '
     'spreadsheet, call file.show with it and put your final answer in its answer argument: the member '
-    'sees the file and that answer, and your turn ends. A workspace path in your answer is not '
+    'sees the file and that answer, and your turn ends. With several files, make all the file.show calls '
+    'in the same step. A workspace path in your answer is not '
     'enough: the member cannot open it from the chat.')
+
+# openpyxl stores no results, and the preview shows only stored ones, so models wrote long code that edits the XML.
+FILE_RESULTS_GUIDANCE = (
+    ' When you show an Excel file, the computer calculates its formulas and stores the results in the '
+    'file. Save formulas with openpyxl and do not write code that stores or adds their results.')
 
 
 def shown_answer(records):

@@ -551,14 +551,22 @@ class HermesShimTests(SimpleTestCase):
         self.assertEqual([item['operation'] for item in observed[2:5]],
                          ['tool.copy.begin', 'tool.copy.chunk', 'tool.copy.finish'])
         self.assertEqual(__import__('base64').b64decode(observed[3]['data']), data)
-        # For a deck, the file service's PDF of the same bytes follows the deck, before finish.
+        # For a deck, the file service's PDF of the same bytes follows the deck, before finish. An Excel file goes
+        # with the formula results that the file service stored, and the workspace file gets them too.
         # In a live run the model wrapped file.show in tool_call, and the slides were skipped (2026-11-12).
-        host, bridge = self.bridge(host_tools=[SHOW_TOOL])
-        args = {'path': 'deck.pptx'}
-        remote = {'id': str(uuid4()), 'name': 'tool_call', 'arguments': {'calls': [{'name': 'file.show', 'arguments': args}]}}
-        deck, slides, frames, asked = b'PK\x03\x04deck', b'%PDF-1.7 slides', [], []
+        for name, data, made in (('deck.pptx', b'PK\x03\x04deck', b'%PDF-1.7 slides'),
+                                 ('book.xlsx', b'PK\x03\x04book', b'PK\x03\x04book with results'),
+                                 ('whole.xlsx', b'PK\x03\x04whole', None)):
+            with self.subTest(name=name):
+                self.check_shown_office_file(name, data, made)
 
-        def serve_deck():
+    def check_shown_office_file(self, name, data, made):
+        host, bridge = self.bridge(host_tools=[SHOW_TOOL])
+        args = {'path': name}
+        remote = {'id': str(uuid4()), 'name': 'tool_call', 'arguments': {'calls': [{'name': 'file.show', 'arguments': args}]}}
+        frames, asked = [], []
+
+        def serve_file():
             reader = FrameReader(host)
             call = reader.read()
             frame = reader.read()
@@ -573,20 +581,31 @@ class HermesShimTests(SimpleTestCase):
                                'round': call['round'], 'type': 'tool_result', 'result': {
                                'tool_call_id': remote['id'], 'name': remote['name'], 'content': '{"outcome":"shown"}'}})
 
+        def service(path, sha256, operation='slides', magic=b'%PDF-'):
+            asked.append((path.name, sha256, operation))
+            return made
+
+        deck = name.endswith('.pptx')
+        sent = data if deck or made is None else made
         with tempfile.TemporaryDirectory() as directory:
-            Path(directory, 'deck.pptx').write_bytes(deck)
+            Path(directory, name).write_bytes(data)
             with mock.patch('guest.hermes.bridge.COPY_WORKSPACE_ROOT', Path(directory)), \
-                    mock.patch('guest.hermes.bridge._deck_slides',
-                               lambda path, sha256: asked.append((path.name, sha256)) or slides):
+                    mock.patch('guest.hermes.bridge._deck_slides', service):
                 bridge.hold_call(remote, 1)
-                thread = threading.Thread(target=serve_deck)
+                thread = threading.Thread(target=serve_file)
                 thread.start()
                 self.assertEqual(bridge.call_tool('file.show', args), '{"outcome":"shown"}')
                 thread.join(timeout=3)
-        self.assertEqual(asked, [('deck.pptx', __import__('hashlib').sha256(deck).hexdigest())])
-        self.assertEqual([frame['operation'] for frame in frames],
-                         ['tool.copy.begin', 'tool.copy.chunk', 'tool.copy.slides_begin', 'tool.copy.slides_chunk'])
-        self.assertEqual(__import__('base64').b64decode(frames[3]['data']), slides)
+            self.assertEqual(Path(directory, name).read_bytes(), sent)
+            self.assertEqual([item.name for item in Path(directory).iterdir()], [name])
+        sha256 = __import__('hashlib').sha256
+        self.assertEqual(asked, [(name, sha256(data).hexdigest(), 'slides' if deck else 'results')])
+        self.assertEqual([frame['operation'] for frame in frames], ['tool.copy.begin', 'tool.copy.chunk'] + (
+            ['tool.copy.slides_begin', 'tool.copy.slides_chunk'] if deck else []))
+        self.assertEqual((frames[0]['size'], frames[0]['sha256']), (len(sent), sha256(sent).hexdigest()))
+        self.assertEqual(__import__('base64').b64decode(frames[1]['data']), sent)
+        if deck:
+            self.assertEqual(__import__('base64').b64decode(frames[3]['data']), made)
 
     def test_file_show_outside_the_workspace_sends_only_a_source_error(self):
         host, bridge = self.bridge(host_tools=[SHOW_TOOL])

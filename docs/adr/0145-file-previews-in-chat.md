@@ -610,3 +610,24 @@ A model family whose final round declares no tools keeps its rule, so this chang
 The rounds that a round limit, repeated work or a content limit makes final do not change.
 
 Required tests: `workspaces/test_model_broker_v2_tools.py` shows a file in the round that time makes final, and runs no other tool there.
+
+## Results of Excel formulas — 2027-01-01
+
+The preview shows the result that an Excel file stores with each formula, and it calculates nothing.
+The library that agents use to write Excel files stores no results, so a new formula cell looked empty in the preview.
+Agents worked around this with their own code that edits the XML of the file, which took time and could damage the file.
+
+When an agent shows an `.xlsx` file, the computer now looks for formulas without a stored result.
+If there are any, LibreOffice calculates a copy in the computer's file service, as it renders a deck.
+Only the missing results go into the file; the formulas, the formats and all other parts of the file stay the same.
+The workspace file and the shown file both get the results.
+A file whose formulas all have results is not calculated.
+The step has a limit of 20 seconds, and on any failure the file is shown as it is.
+LibreOffice reports `#NAME?` for a function that it does not have, and the file keeps no result for that cell.
+
+Only a computer image with the label `file-show-results-v1` does this, and only its agents get the sentence that says so.
+No image has the label yet: the next image that holds these guest files adds it in `workspaces/image_features.py`.
+The instructions also ask for all `file.show` calls in one step when there are several files.
+This amendment does not calculate `.xls` or macro workbooks, and it does not replace a stored result that is out of date.
+
+Required tests: `workspaces/test_workspace_files.py` stores the missing results and changes nothing else, `workspaces/test_hermes_shim.py` sends and keeps the changed file, and `workspaces/test_model_broker_v2_tools.py` gives the sentence only for such a computer.

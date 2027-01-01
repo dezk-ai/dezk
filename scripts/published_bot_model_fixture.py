@@ -1417,7 +1417,7 @@ class LiveModelFixture:
                 # ADR 0243: the worker holds a control socket until the first guest tool.
                 config.update(deferred_turn=True, deferred_image=run.deferred_image)
             from workspaces.worker_assembly import (
-                host_loop_image, parallel_turns_image, runner_context_image, runner_host_calls_image,
+                file_results_image, host_loop_image, parallel_turns_image, runner_context_image, runner_host_calls_image,
                 runner_notes_image,
             )
             if host_loop_image(self.serving_images.get(channel)):
@@ -1426,6 +1426,8 @@ class LiveModelFixture:
                 config['runner_host_calls'] = True
             if runner_notes_image(self.serving_images.get(channel)):
                 config['runner_notes'] = True
+            if file_results_image(self.serving_images.get(channel)):
+                config['file_results_image'] = True
             if runner_context_image(self.serving_images.get(channel)):
                 config['runner_context'] = True
             if parallel_turns_image(self.serving_images.get(channel)):

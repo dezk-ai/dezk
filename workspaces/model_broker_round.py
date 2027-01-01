@@ -403,7 +403,8 @@ class _RespondV2Round:
             # ADR 0080: the round's web_search note; since ADR 0230 slice 6 the tool is
             # Hermes's own, which the host declares from its own table.
             + broker._public_facts_guidance(declared)
-            + (mb.FILE_SHOW_GUIDANCE if broker._file_show_offered(declared, self.bridged) else ''))
+            + (mb.FILE_SHOW_GUIDANCE + (mb.FILE_RESULTS_GUIDANCE if getattr(broker, 'file_results', False) else '')
+               if broker._file_show_offered(declared, self.bridged) else ''))
         if any(tool['function']['name'] in {'read_file', 'search_files', 'terminal', 'write_file', 'patch', 'execute_code'}
                for tool in declared):
             instructions += mb.WORKSPACE_FILE_GUIDANCE

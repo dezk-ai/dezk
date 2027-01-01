@@ -82,6 +82,7 @@ from .hermes_guidance import (CURRENT_TOOL_GUIDANCE as CURRENT_TOOL_GUIDANCE,
                               workspace_notes_guidance as workspace_notes_guidance)
 from .shown_files import (
     FILE_SHOW as FILE_SHOW,
+    FILE_RESULTS_GUIDANCE as FILE_RESULTS_GUIDANCE,
     FILE_SHOW_GUIDANCE as FILE_SHOW_GUIDANCE,
     shown_answer as shown_answer,
     shown_answer_events as shown_answer_events,
