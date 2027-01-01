@@ -1,4 +1,4 @@
-import {type FormEvent, useId, useRef, useState} from 'react';
+import {type FormEvent, type ReactNode, useId, useRef, useState} from 'react';
 
 export type ClarificationQuestion = {
   question: string;
@@ -81,6 +81,8 @@ export function ClarificationCard({
   sentLabel = 'Sent',
   initialDraft,
   onDraftChange,
+  externalError = '',
+  extraActions,
   onSend,
 }: {
   questions: ClarificationQuestion[];
@@ -89,6 +91,8 @@ export function ClarificationCard({
   sentLabel?: string;
   initialDraft?: ClarificationDraft;
   onDraftChange?: (draft: ClarificationDraft) => void;
+  externalError?: string;
+  extraActions?: (state: {locked: boolean}) => ReactNode;
   /** A text is the reason why the answer was refused. */
   onSend: (text: string) => Promise<boolean | string> | boolean | string | void;
 }) {
@@ -102,6 +106,7 @@ export function ClarificationCard({
   const [error, setError] = useState('');
   const otherInputs = useRef<(HTMLInputElement | null)[]>([]);
   const locked = disabled || busy || sent;
+  const shownError = error || externalError;
 
   const updateDraft = (index: number, updater: (current: AnswerDraft) => AnswerDraft) => {
     const next = draftsRef.current.map((draft, i) => (i === index ? updater(draft) : draft));
@@ -254,7 +259,8 @@ export function ClarificationCard({
           <button type="submit" disabled={!hasAnyAnswer || locked}>
             {busy ? 'Sending…' : sent ? sentLabel : questions.length === 1 ? 'Send answer' : 'Send answers'}
           </button>
-          {error && <span className="clarify-error" role="alert">{error}</span>}
+          {extraActions?.({locked})}
+          {shownError && <span className="clarify-error" role="alert">{shownError}</span>}
         </div>
       </form>
     </section>

@@ -11,7 +11,7 @@ import {openCitation, registerSources, type SourceDetail} from './source-card';
 import {CONTINUE_TEXT, findPasteMarkers, messageText, pasteFilenameForMarker, plural} from './text';
 import {AppApprovalCard} from './inbound-apps';
 import {InstructionProposalCard, type ProposalActions} from './bot-proposals';
-import {BackgroundQuestionCard, type AnswerQuestion, type BackgroundQuestion} from './background-question';
+import {BackgroundQuestionCard, type AnswerQuestion, type BackgroundQuestion, type StopJob} from './background-question';
 import {ClarificationCard, clarificationProse, hasClarificationCard, type ClarificationQuestion} from './clarification-card';
 import {Remembered, type RememberedActions} from './remembered';
 import {SkillDraftCard, type SkillDraftActions} from './skill-draft';
@@ -112,6 +112,7 @@ export type TurnActions = {
   // ADR 0133, 2026-10-10: share a finished answer to a room the member is in.
   room?: RoomRequest;
   answerQuestion?: AnswerQuestion;
+  stopJob?: StopJob;
 } & Partial<ProposalActions> & Partial<SkillDraftActions> & Partial<RememberedActions>;
 // A turn the host finished as failed (a model service error, an answer
 // that was not grounded) is a failure the member can retry, not "Incomplete".
@@ -843,7 +844,16 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
           evidence={turn.citation_details} sources={turn.sources} message={turn.message} offset={turn.chunks.slice(0, setAside).join('').length}
           live={['queued', 'admitted'].includes(turn.state || '') && turn.outcome === 'incomplete'}/>}
     {showClarificationCard && <ClarificationCard key={turn.message} questions={turn.clarification!} disabled={offline} onSend={reply => actions.retry(reply)}/>}
-    {turn.state === 'queued' && turn.question && actions.answerQuestion && <BackgroundQuestionCard conversation={conversation} question={turn.question} disabled={offline} answer={actions.answerQuestion}/>}
+    {turn.state === 'queued' && turn.question && actions.answerQuestion && <BackgroundQuestionCard conversation={conversation} question={turn.question} disabled={offline} answer={actions.answerQuestion}
+      stop={uuid(turn.run || '') && actions.cancel ? {
+        label: 'Stop run',
+        ariaLabel: 'Stop waiting routine run',
+        groupLabel: 'Confirm run stop',
+        question: 'Stop this waiting run? Steps it already took are not undone.',
+        confirm: 'Stop run',
+        cancel: 'Keep waiting',
+        onStop: () => actions.cancel!(conversation, turn),
+      } : undefined}/>}
     <CitationWarnings details={turn.citation_details}/>
     {/* A save to the notes is visible under the answer, not only among the steps. */}
     {!active && notesSaves(turn).map(line => <p key={line} className="muted chat-notes-saved"><span aria-hidden="true">✎ </span>{line}. Type /memory to see {line.endsWith('profile') ? 'it' : 'them'}.</p>)}

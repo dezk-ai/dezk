@@ -1,15 +1,26 @@
 /* ADR 0316 amendment of 2026-12-28: a question that background work asks its member, on the card of a question in the
  * chat. The work waits, and the answer goes to the same work. The content service checks who answers and keeps the first
  * answer; this page decides nothing. An answer is not an approval. */
-import {useState, useSyncExternalStore} from 'react';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 import {ClarificationCard, type ClarificationDraft, type ClarificationQuestion} from './clarification-card';
+import {ConfirmButton} from './confirm';
 import {answerWait} from './time';
 
 /** One open question: its number in the turn that asks, and that turn. */
 export type BackgroundQuestion = {number: number; turn: string; questions: ClarificationQuestion[]};
 /** A question of a background job, for the chat of the conversation that started the job. */
-export type JobQuestion = {question: BackgroundQuestion; until: number; task: string};
+export type JobQuestion = {job: string; question: BackgroundQuestion; until: number; task: string};
 export type AnswerQuestion = (values: {conversation: string; turn: string; question: number; text: string}) => Promise<unknown>;
+export type StopJob = (conversation: string, job: string) => Promise<unknown>;
+export type StopQuestionWork = {
+  label: string;
+  ariaLabel: string;
+  groupLabel: string;
+  question: string;
+  confirm: string;
+  cancel?: string;
+  onStop: () => Promise<unknown>;
+};
 
 const NONE: JobQuestion[] = [];
 const NO_KEYS: string[] = [];
@@ -69,17 +80,39 @@ function withoutAnswer(questions: ClarificationQuestion[]) {
     : questions.map((item, index) => `${index + 1}. ${item.default}`).join(' · ')}`;
 }
 
-export function BackgroundQuestionCard({conversation, question, disabled = false, answer}: {conversation: string;
-    question: BackgroundQuestion; disabled?: boolean; answer: AnswerQuestion}) {
+export function BackgroundQuestionCard({conversation, question, disabled = false, answer, stop}: {conversation: string;
+    question: BackgroundQuestion; disabled?: boolean; answer: AnswerQuestion; stop?: StopQuestionWork}) {
   const key = questionKey(question);
   const [resuming, setResuming] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState('');
+  useEffect(() => { setResuming(false); setStopping(false); setStopError(''); }, [key]);
   return <div className="background-question">
-    <ClarificationCard key={key} questions={question.questions} disabled={disabled}
+    <ClarificationCard key={key} questions={question.questions} disabled={disabled || stopping}
       initialDraft={questionDrafts.get(key)}
       onDraftChange={next => { questionDrafts.set(key, next); }}
-      note={resuming ? 'Answered — resuming…' : withoutAnswer(question.questions)}
+      note={stopping ? 'Stopping…' : resuming ? 'Answered — resuming…' : withoutAnswer(question.questions)}
       sentLabel="Answered — resuming…"
+      externalError={stopError}
+      extraActions={stop ? ({locked}) => (
+        <ConfirmButton label={stop.label} className="secondary" danger wait disabled={locked}
+          ariaLabel={stop.ariaLabel} groupLabel={stop.groupLabel} question={stop.question}
+          confirm={stop.confirm} cancel={stop.cancel ?? 'Keep waiting'}
+          onConfirm={async () => {
+            setStopError('');
+            setStopping(true);
+            try {
+              await stop.onStop();
+              questionDrafts.delete(key);
+            } catch (err) {
+              setStopping(false);
+              setStopError('Could not stop this work. Try again.');
+              throw err;
+            }
+          }}/>
+      ) : undefined}
       onSend={async text => {
+        setStopError('');
         const result = await answer({conversation, turn: question.turn, question: question.number, text}) as {answered?: boolean};
         if (result?.answered === true) { questionDrafts.delete(key); setResuming(true); return true; }
         return 'This work no longer waits for your answer.';
@@ -88,11 +121,20 @@ export function BackgroundQuestionCard({conversation, question, disabled = false
 }
 
 /** The question of a job at the end of its conversation. */
-export function JobQuestionRow({conversation, item, disabled, answer}: {conversation: string; item: JobQuestion;
-    disabled: boolean; answer: AnswerQuestion}) {
+export function JobQuestionRow({conversation, item, disabled, answer, stop}: {conversation: string; item: JobQuestion;
+    disabled: boolean; answer: AnswerQuestion; stop?: StopJob}) {
   const wait = item.until * 1000 > Date.now() ? answerWait(item.until) : 'Waiting for your answer';
   return <section className="job-question" data-question={questionKey(item.question)} tabIndex={-1} aria-label="Question of a background job">
     <p className="muted job-question-head">Background job · {item.task} · {wait}</p>
-    <BackgroundQuestionCard conversation={conversation} question={item.question} disabled={disabled} answer={answer}/>
+    <BackgroundQuestionCard conversation={conversation} question={item.question} disabled={disabled} answer={answer}
+      stop={stop ? {
+        label: 'Stop job',
+        ariaLabel: `Stop background job: ${item.task}`,
+        groupLabel: 'Confirm job stop',
+        question: `Stop “${item.task}”? Steps it already took are not undone.`,
+        confirm: 'Stop job',
+        cancel: 'Keep waiting',
+        onStop: () => stop(conversation, item.job),
+      } : undefined}/>
   </section>;
 }

@@ -469,7 +469,8 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     usage: {models: ['Ours'], estimated_micro_usd: 42000 as number | null, unpriced: false}};
   let jobs: unknown[] = [{...job, id: 'job-c', task: null, usage: null, step: null, state: 'failed', ended: job.created + 5, detail: 'It reached its limit.'}];
   const stops: unknown[] = [];
-  let jobReads = 0, refuseJobs = false;
+  const cancels: unknown[] = [];
+  let jobReads = 0, refuseJobs = false, failStop = false;
   // ADR 0316 section 8: the goal that the agent proposed on this turn, and what the member decides.
   const goalId = '40000000-0000-4000-8000-000000000001';
   let goal: Record<string, unknown> | null = null;
@@ -507,7 +508,9 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     if (action === 'jobs') jobReads += 1;
     if (action === 'jobs' && refuseJobs) return route.fulfill({status: 503});
     if (action === 'jobs') result = body.conversation === a ? [{...job, id: 'job-a', task: 'Old job'}] : jobs;
+    if (action === 'job_stop' && failStop) return route.fulfill({status: 503});
     if (action === 'job_stop') { stops.push(body); jobs = [{...job, stopping: true}]; result = {stopping: true}; }
+    if (action === 'cancel') { cancels.push(body); turnState = {state: 'canceled', outcome: 'canceled'}; result = true; }
     if (action === 'goal') result = body.conversation === a ? null : goal;
     if (action === 'goal_decide') {
       decisions.push(body);
@@ -524,8 +527,10 @@ async function setupRoutinesAndJobs(page: import('@playwright/test').Page) {
     setJobs: (next: unknown[]) => { jobs = next; },
     setTurn: (next: Record<string, unknown>) => { turnState = next; },
     setRefuseJobs: (value: boolean) => { refuseJobs = value; },
+    setFailStop: (value: boolean) => { failStop = value; },
     getJobReads: () => jobReads,
     getStops: () => stops,
+    getCancels: () => cancels,
     job,
     goalId,
     setGoal: (next: Record<string, unknown> | null) => { goal = next; },
@@ -680,9 +685,28 @@ test('background jobs show running progress, stop confirmation, and pause pollin
     await expect(row.getByRole('radio', {name: 'October'})).toBeVisible({timeout: 250});
   }).toPass({timeout: 5000});
   await expect(row.getByRole('radio', {name: 'October'})).not.toBeChecked();
+  // Stop job from the chat question card confirms in place, surfaces failures, and clears draft on success.
+  const stopsBefore = ctx.getStops().length;
+  await row.getByText('October').click();
+  await row.getByRole('button', {name: 'Stop background job: New job'}).click();
+  const stopGroup = row.getByRole('group', {name: 'Confirm job stop'});
+  await expect(stopGroup).toContainText('Stop “New job”? Steps it already took are not undone.');
+  await stopGroup.getByRole('button', {name: 'Keep waiting'}).click();
+  await expect(stopGroup).toHaveCount(0);
+  expect(ctx.getStops().slice(stopsBefore)).toEqual([]);
+  ctx.setFailStop(true);
+  await row.getByRole('button', {name: 'Stop background job: New job'}).click();
+  await stopGroup.getByRole('button', {name: 'Stop job'}).click();
+  await expect(row.getByRole('alert')).toHaveText('Could not stop this work. Try again.');
+  await expect(row.getByRole('radio', {name: 'October'})).toBeChecked();
+  ctx.setFailStop(false);
+  await stopGroup.getByRole('button', {name: 'Stop job'}).click();
+  await expect(row).toHaveCount(0);
+  expect(ctx.getStops().slice(stopsBefore)).toEqual([{conversation: b, job: 'job-d'}]);
   // A routine's turn asks in its own answer. Without a default for each question the work ends.
   ctx.setJobs([]);
-  ctx.setTurn({state: 'queued', outcome: 'incomplete', answer: '', waiting: 'answer', waits_until: until,
+  const runId = '60000000-0000-4000-8000-000000000001';
+  ctx.setTurn({state: 'queued', outcome: 'incomplete', run: runId, answer: '', waiting: 'answer', waits_until: until,
     question: {...question, number: 0, questions: [{question: 'Which client?', choices: [], multi_select: false}]}});
   ctx.change();
   const reply = page.locator('.said-reply').last();
@@ -703,6 +727,20 @@ test('background jobs show running progress, stop confirmation, and pause pollin
   await expect(reply.locator('.chat-turn-status')).toHaveText('Waiting for the computer.');
   await expect(page.locator('.clarify-card')).toHaveCount(0);
   expect(ctx.answers).toEqual([{...sent, question: 0, text: 'The bank'}]);
+  // Stop run on a waiting routine turn confirms in place and calls cancel with its run id.
+  ctx.setTurn({state: 'queued', outcome: 'incomplete', run: runId, answer: '', waiting: 'answer', waits_until: until,
+    question: {...question, number: 2, questions: [{question: 'Continue?', choices: [], multi_select: false}]}});
+  ctx.change();
+  await expect(async () => {
+    await page.clock.fastForward(30000);
+    await expect(reply.getByRole('button', {name: 'Stop waiting routine run'})).toBeVisible({timeout: 250});
+  }).toPass({timeout: 5000});
+  await reply.getByRole('button', {name: 'Stop waiting routine run'}).click();
+  const stopRunGroup = reply.getByRole('group', {name: 'Confirm run stop'});
+  await expect(stopRunGroup).toContainText('Stop this waiting run? Steps it already took are not undone.');
+  await stopRunGroup.getByRole('button', {name: 'Stop run'}).click();
+  await expect(page.locator('.clarify-card')).toHaveCount(0);
+  expect(ctx.getCancels()).toEqual([{run: runId}]);
   // Sign-out clears any in-memory question state and drafts.
   await page.evaluate(() => window.dispatchEvent(new Event('platform-signed-out')));
   await expect(page.locator('.clarify-card')).toHaveCount(0);
