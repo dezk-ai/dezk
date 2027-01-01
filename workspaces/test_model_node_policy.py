@@ -111,6 +111,7 @@ class NodeModelPolicyTests(NodeModelPolicyFixture):
         under the same policy while the restriction mark stands."""
         self.grant['expires_at'] = self.now / 1000 + 1
         self.install()
+        revisions = iter((3, 4))  # The retry reads the key again.
         def review(grant, context):
             # Context preparation outlives the first snapshot. Only the trusted
             # channel supplies the renewed lease for this same admitted run.
@@ -120,13 +121,28 @@ class NodeModelPolicyTests(NodeModelPolicyFixture):
             return self.review(grant, context)
         def credential(grant, request):
             self.now += 2000
-            self.install(revision=3)
+            self.install(revision=next(revisions))
             return 'host-secret'
-        transport = BatchTransport([completed(text_event('answer'))])
+        case = self
+
+        class SilentFirst(BatchTransport):
+            retry_pre_send_connect_timeout = True
+
+            async def events(self, payload, secret):
+                if not self.calls:
+                    # The model says nothing until the read times out. The lease of the run was renewed
+                    # meanwhile, and the first snapshot has ended: the same call is sent once more.
+                    self.calls.append((payload, secret))
+                    case.now += 12_000
+                    case.grant['expires_at'] = case.now / 1000 + 10
+                    raise TimeoutError
+                async for event in super().events(payload, secret):
+                    yield event
+        transport = SilentFirst([[], completed(text_event('answer'))])
         result = await self.broker(transport, policy_adapter=self.adapter(), credential=credential,
             agent_review=review, wall=lambda:self.now / 1000).respond_v2('trusted', self.request())
         self.assertEqual(result['outcome'], 'completed')
-        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(len(transport.calls), 2)
 
 
     def test_original_owner_run_and_session_binding_cannot_change(self):

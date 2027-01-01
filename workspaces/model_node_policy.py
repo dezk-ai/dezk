@@ -100,7 +100,10 @@ class NodeModelPolicyAdapter:
         # current restrictions. A restriction that leaves this run's effective
         # policy unchanged (another login's revocation, a sign-in on restart)
         # does not end the round; one that narrows it does, and the mark never
-        # moves backwards.
+        # moves backwards. This reads the authority again and refuses an expired
+        # grant, session or document, so the end of the admitted snapshot, at most
+        # one grant after the round began, does not count: a model call that is
+        # sent again later in the round would otherwise always be refused.
         current = self(grant, metadata)
         expected = {key: current[key] for key in (
             'dispatch', 'ceiling', 'required_capability', 'policy_effect')}
@@ -109,9 +112,7 @@ class NodeModelPolicyAdapter:
         if (type(admitted) is not dict or any(admitted.get(k) != v for k, v in expected.items())
                 or type(admitted_mark) is not int
                 or current['restriction_revision'] < admitted_mark
-                or current['policy_effect'] != 'allow'
-                or current['evaluated_at'] >= admitted.get('expires_at', 0)
-                or current['evaluated_at'] >= admitted.get('reevaluate_at', 0)):
+                or current['policy_effect'] != 'allow'):
             raise ProviderDenied('Model node policy changed before effect.')
 
 
