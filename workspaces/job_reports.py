@@ -26,9 +26,13 @@ END_WORDS = {'canceled-by-member': 'was stopped by the member', 'stopped-by-agen
 # A report turn has all the tools of the agent, so it could go on past the limits of a goal that ended.
 GOAL_NOTE = ('\n\n[Host note for this report: the goal stopped, and only the member decides what follows, in the agent '
              'panel. Do no more of its work in this turn, and start no job for it. Tell the member the result.]')
-QUIET_NOTE = ('\n\n[Host note for this report: nobody is waiting for an answer. If the result needs nothing from the '
-              'member, answer with exactly "[SILENT]" and nothing else, and no message is shown. Never translate it '
-              'or add text to it. Otherwise tell the member the result.]')
+# A member's request can run as a job, so its report is the only answer that the member gets. An earlier text said that
+# nobody waits for an answer, and a model then ended such reports silently (live runs, 2027-01-01).
+QUIET_NOTE = ('\n\n[Host note for this report: the member does not see the report above. If they asked for this work, they '
+              'still wait for its result: tell them the result now, and show them the files that they asked for. Answer '
+              'with exactly "[SILENT]" and nothing else, and no message is shown, only when the member asked for no '
+              'result and needs to do nothing, or when other work for the same request still runs and its report will '
+              'tell them. Never translate it or add text to it.]')
 
 
 def report_text(items):
