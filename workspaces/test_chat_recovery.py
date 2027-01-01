@@ -400,13 +400,20 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         kept = (deferred.deferred, deferred.run)
         deferred.run = SimpleNamespace(bind_browser=Mock(side_effect=ProviderDenied(
             'Completed selected hostname enrollment required.')))
-        with patch.object(self.host.computer, 'inspect', return_value={'generation': claim['generation']}), \
-                patch.object(self.host, 'open_turn_window'), patch.object(self.host, 'turn_run_seconds', return_value=60), \
+        # A grant renewal while the window opens: the guardian has no window yet, and the turn is still current.
+        renewed = []
+        with patch.object(self.host.computer, 'inspect',
+                          return_value={'generation': claim['generation'], 'state': 'running'}), \
+                patch.object(self.host.computer, 'window', side_effect=ProviderDenied('No window.')), \
+                patch.object(self.host, 'open_turn_window',
+                             side_effect=lambda *args: renewed.append(self.host.current(claim))), \
+                patch.object(self.host, 'turn_run_seconds', return_value=60), \
                 patch.object(self.host, 'browser_turn', return_value={'browser': {}}), \
                 patch.object(self.host, 'connect_guest') as connected, \
                 self.assertLogs('scripts.chat_host', level='WARNING') as refused_browser:
             self.host.connect_deferred(claim)
         connected.assert_called_once()
+        self.assertEqual((renewed, deferred.deferred), ([True], None))
         self.assertIn('Deferred browser tools refused', refused_browser.output[0])
         deferred.deferred, deferred.run = kept
         worker, control = socket.socketpair()
