@@ -155,8 +155,10 @@ def turn_run_seconds(turn):
     return presentation.run_limit if isinstance(presentation, Presentation) else DEFAULT_RUN_SECONDS
 
 
-# The shortest run deadline (MIN_RUN_SECONDS) also covers provider setup and
-# worker cleanup. A socket read bound at that deadline cannot report first.
+# sock_read_timeout limits the silence of a provider, not the length of a call: each part of an
+# answer or of its thinking starts it again. After it, the same call is sent once more, so it stays
+# below the shortest run deadline (MIN_RUN_SECONDS) and does not grow with a longer one: a turn
+# would otherwise wait for a dead connection until no time is left for the second try.
 def select_transport(mode, profile, *, gate, scripted=None, checkpoint=None, sock_read_timeout=270):
     if mode.local_tools:
         if scripted is None:

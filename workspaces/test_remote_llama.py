@@ -5,6 +5,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from .firecracker import ProviderDenied
+from .model_protocol import MAX_RUN_SECONDS
 from .remote_llama import (RemoteLlamaProfileV2, RemoteLlamaTransport, SSEDecoder,
                            _validate_transport_payload, remote_llama_configuration)
 
@@ -331,9 +332,10 @@ class RemoteTransportTests(IsolatedAsyncioTestCase):
         body = sse(chunk({'content': 'ok'}), chunk(finish='stop'), chunk(usage={'prompt_tokens': 5, 'completion_tokens': 1}))
         session, seen = self.session_for(body)
         transport = RemoteLlamaTransport(CONFIG)
-        with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=session):
+        with patch('workspaces.remote_llama.aiohttp.ClientSession', return_value=session) as opened:
             events = [event async for event in transport.events(payload, None)]
             self.assertTrue(await transport.settle(timeout=5))
+        self.assertGreater(opened.call_args.kwargs['timeout'].total, MAX_RUN_SECONDS)
         self.assertEqual([e['type'] for e in events], ['response.output_text.delta', 'response.completed'])
         self.assertEqual(seen[0][:2], ('GET', CONFIG['base_url'] + '/props'))
         self.assertEqual(seen[2], ('POST', CONFIG['base_url'] + '/v1/chat/completions', CONFIG['model_path'], 'Bearer kk'))

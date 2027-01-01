@@ -16,7 +16,7 @@ from .denials import DiagnosticDenied
 from .errors import ProviderDenied
 from .identifiers import DuplicateKeyError, StrictJSONError, strict_loads
 from .local_model import (
-    PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, StreamProgress, TextBatcher,
+    CALL_SECONDS, PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE, StreamProgress, TextBatcher,
 )
 from .model_performance_timing import producer_event, stream_break
 from .model_protocol import (
@@ -747,7 +747,7 @@ class BaseClaudeTransport:
             validate_fn(payload, self.profile)
             checked = check_cred_fn(credential)
             del credential
-            timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
+            timeout = aiohttp.ClientTimeout(total=CALL_SECONDS, connect=5, sock_read=self.sock_read_timeout)
             queue = asyncio.Queue()
             progress = StreamProgress()
             self.stream_progress = progress
