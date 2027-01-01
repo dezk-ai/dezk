@@ -101,6 +101,19 @@ class RoundTurns(models.Model):
     class Meta:
         db_table = 'round_turns'
 
+class RoundDeclarations(models.Model):
+    """Deduplicated tool declaration sets stored once per (store, SHA-256 digest)."""
+    pk = models.CompositePrimaryKey('store', 'declarations_digest')
+    store = models.ForeignKey('Configuration', on_delete=models.DO_NOTHING, db_index=False, db_column='store')
+    declarations_digest = models.TextField()
+    declarations = models.TextField()
+
+    runtime_privileges = frozenset(['DELETE', 'INSERT', 'SELECT'])
+    runtime_updates = frozenset([])
+
+    class Meta:
+        db_table = 'round_declarations'
+
 class Rounds(models.Model):
     pk = models.CompositePrimaryKey('store','subject','message','round_number')
     store = models.ForeignKey('Configuration', on_delete=models.DO_NOTHING, db_index=False, db_column='store')
@@ -121,7 +134,6 @@ class Rounds(models.Model):
     base_cursor = models.BigIntegerField(null=True)
     transcript_start = models.BigIntegerField(null=True)
     transcript_end = models.BigIntegerField(null=True)
-    declarations = models.TextField(null=True)
     declarations_digest = models.TextField(null=True)
     observed_calls = models.TextField(null=True)
     observed_call_count = models.BigIntegerField(null=True)

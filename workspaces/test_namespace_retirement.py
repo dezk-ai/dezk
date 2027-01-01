@@ -208,8 +208,10 @@ class ModelNamespaceLifecycleTests(ModelLedgerPostgreSQLFixture, SimpleTestCase)
         self.operator.execute('UPDATE model_ledger.configuration SET next_round_position=1 WHERE store=%s', (self.store,))
         self.operator.execute('INSERT INTO model_ledger.round_turns(store,subject,message,binding,profile,expected_round,state) '
             "VALUES(%s,%s,%s,%s,'p',1,'active')", (self.store,self.owner['subject'],grant['message'],binding))
-        self.operator.execute('INSERT INTO model_ledger.rounds(store,subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,position,transcript_start,transcript_end,declarations,declarations_digest) '
-            "VALUES(%s,%s,%s,1,%s,%s,%s,'p','d',0,'attempted',%s,1,0,0,'[]',%s)",
+        self.operator.execute('INSERT INTO model_ledger.round_declarations(store,declarations_digest,declarations) '
+            'VALUES(%s,%s,%s)', (self.store,hashlib.sha256(b'[]').hexdigest(),'[]'))
+        self.operator.execute('INSERT INTO model_ledger.rounds(store,subject,message,round_number,binding,request,request_digest,profile,payload_digest,reserved,state,audit_event,position,transcript_start,transcript_end,declarations_digest) '
+            "VALUES(%s,%s,%s,1,%s,%s,%s,'p','d',0,'attempted',%s,1,0,0,%s)",
             (self.store,self.owner['subject'],grant['message'],binding,request_id,digest,event,hashlib.sha256(b'[]').hexdigest()))
         ledger = ModelLedger.from_records(self.records,self.owner['tenant'],attempt_limit=10)
         with self.records.transaction():

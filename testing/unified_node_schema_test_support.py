@@ -652,6 +652,13 @@ def model_ledger_ddl():
         'PRIMARY KEY (store, subject, message), '
         f'{cfg_fk}'
         ')',
+        'CREATE TABLE IF NOT EXISTS broker.model_ledger_round_declarations ('
+        'declarations_digest TEXT NOT NULL, '
+        'declarations TEXT NOT NULL, '
+        'store UUID NOT NULL, '
+        'PRIMARY KEY (store, declarations_digest), '
+        f'{cfg_fk}'
+        ')',
         'CREATE TABLE IF NOT EXISTS broker.model_ledger_rounds ('
         'store UUID NOT NULL, '
         'subject TEXT NOT NULL, '
@@ -670,7 +677,6 @@ def model_ledger_ddl():
         'base_cursor BIGINT NULL, '
         'transcript_start BIGINT NULL, '
         'transcript_end BIGINT NULL, '
-        'declarations TEXT NULL, '
         'declarations_digest TEXT NULL, '
         'observed_calls TEXT NULL, '
         'observed_call_count BIGINT NULL, '
@@ -691,6 +697,8 @@ def model_ledger_ddl():
         'CONSTRAINT broker_ml_rounds_u1 UNIQUE (store, position), '
         'CONSTRAINT broker_ml_rounds_u2 UNIQUE (store, subject, message, request), '
         'CONSTRAINT broker_ml_rounds_c0 CHECK (position > 0), '
+        'CONSTRAINT broker_ml_rounds_decl_fk FOREIGN KEY (store, declarations_digest) '
+        'REFERENCES broker.model_ledger_round_declarations (store, declarations_digest) DEFERRABLE INITIALLY DEFERRED, '
         'PRIMARY KEY (store, subject, message, round_number), '
         f'{cfg_fk}'
         ')',
@@ -882,6 +890,7 @@ def model_ledger_ddl():
         'observation_batches',
         'observation_gaps',
         'observation_generations',
+        'round_declarations',
         'round_tool_reviews',
         'round_turns',
         'rounds',

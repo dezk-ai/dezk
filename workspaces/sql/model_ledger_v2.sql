@@ -214,4 +214,54 @@ ALTER TABLE "rounds" ADD COLUMN "time_sample" text NULL;
 -- Add field previous_bindings to roundturns
 --
 ALTER TABLE "round_turns" ADD COLUMN "previous_bindings" text DEFAULT '[]' NOT NULL;
+--
+-- Create model RoundDeclarations
+--
+CREATE TABLE "round_declarations" ("declarations_digest" text NOT NULL, "declarations" text NOT NULL, "store" uuid NOT NULL, PRIMARY KEY ("store", "declarations_digest"));
+--
+-- Raw SQL operation
+--
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE (declarations IS NULL) <> (declarations_digest IS NULL)
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds has inconsistent declarations and declarations_digest';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE declarations IS NOT NULL
+          AND encode(sha256(convert_to(declarations, 'UTF8')), 'hex') <> declarations_digest
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds declarations text does not match declarations_digest';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE declarations IS NOT NULL
+        GROUP BY store, declarations_digest
+        HAVING COUNT(DISTINCT declarations) > 1
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds has conflicting declarations for one (store, declarations_digest)';
+    END IF;
+END $$;
+INSERT INTO model_ledger.round_declarations (store, declarations_digest, declarations)
+SELECT DISTINCT store, declarations_digest, declarations
+FROM model_ledger.rounds
+WHERE declarations IS NOT NULL AND declarations_digest IS NOT NULL
+ON CONFLICT (store, declarations_digest) DO NOTHING;
+ALTER TABLE model_ledger.rounds
+    ADD CONSTRAINT model_ledg_rounds_decl_fk
+    FOREIGN KEY (store, declarations_digest)
+    REFERENCES model_ledger.round_declarations (store, declarations_digest)
+    DEFERRABLE INITIALLY DEFERRED;
+CREATE TRIGGER require_delete_phase
+    BEFORE DELETE ON model_ledger.round_declarations
+    FOR EACH ROW EXECUTE FUNCTION model_ledger.require_delete_phase();
+
+--
+-- Remove field declarations from rounds
+--
+ALTER TABLE "rounds" DROP COLUMN "declarations" CASCADE;
+ALTER TABLE "round_declarations" ADD CONSTRAINT "round_declarations_store_0b6b027f_fk_configuration_store" FOREIGN KEY ("store") REFERENCES "configuration" ("store") DEFERRABLE INITIALLY DEFERRED;
 COMMIT;

@@ -1974,7 +1974,9 @@ class ModelBrokerV2ToolsTests(ModelBrokerV2Fixture):
         self.assertEqual(transport.calls[0][0]['context']['tools'],
                          [self.declaration(), self.declaration('browser.read')])
         self.assertEqual(json.loads(self.ledger_db.execute(
-            'SELECT declarations FROM rounds WHERE round_number=1').fetchone()[0]),
+            'SELECT d.declarations FROM rounds r JOIN round_declarations d '
+            'ON d.store=r.store AND d.declarations_digest=r.declarations_digest '
+            'WHERE r.round_number=1').fetchone()[0]),
             [self.declaration(), self.declaration('browser.read')])
         second = self.request(2)
         terminal = await broker.respond_v2('trusted', second, deliver=self.deliver)

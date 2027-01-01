@@ -394,7 +394,7 @@ class ContextPreloadTests(ModelBrokerV2Fixture):
         broker = self.preloading(BatchTransport([]))
         first = self.request(tools=self.tools())
         await broker.respond_v2('trusted', first, deliver=self.deliver)
-        self.ledger_db.execute("UPDATE rounds SET declarations='[]'")
+        self.ledger_db.execute("UPDATE round_declarations SET declarations='[]'")
         self.ledger_db.commit()
         with self.assertRaisesRegex(ProviderDenied, 'Conflicting model round'):
             await self.preloading(BatchTransport([])).respond_v2('trusted', first, deliver=self.deliver)

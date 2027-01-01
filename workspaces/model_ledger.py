@@ -1976,6 +1976,22 @@ class ModelLedger:
                 raise ProviderDenied('Model turn cannot resume.')
             return self.records.turn((subject, message))
 
+    @staticmethod
+    def _verified_declarations(row):
+        """Read and verify a round's canonical tool declarations against its stored digest."""
+        if not isinstance(row['declarations'], str) or not isinstance(row['declarations_digest'], str):
+            raise ProviderDenied('Durable model declarations unavailable.')
+        try:
+            declarations = json.loads(row['declarations'])
+            declaration_bytes = bounded_model_json(declarations, MAX_TOOL_BYTES)
+        except (json.JSONDecodeError, TypeError, ProviderDenied) as exc:
+            raise ProviderDenied('Durable model declarations unavailable.') from exc
+        if (declaration_bytes.decode('utf-8') != row['declarations']
+                or hashlib.sha256(declaration_bytes).hexdigest()
+                != row['declarations_digest']):
+            raise ProviderDenied('Durable model declarations unavailable.')
+        return declarations
+
     def reserve_round(self, grant, request, profile, payload, amount, audit_event, *,
                       base_cursor, transcript_start, transcript_end, round_limit,
                       outstanding_calls=(), input_receipts=(), declarations=None,
@@ -2051,6 +2067,9 @@ class ModelLedger:
             turn = self.records.turn((subject, message))
             old = self.records.round((subject, message, round_number))
             if old is not None:
+                if (old['declarations'] is None or old['declarations_digest'] is None):
+                    raise ProviderDenied('Durable model declarations unavailable.')
+                self._verified_declarations(old)
                 if (old['binding'] != binding or old['request'] != request_id
                         or old['request_digest'] != request_digest or old['profile'] != profile
                         or old['payload_digest'] != payload_digest or old['reserved'] != amount
@@ -2112,9 +2131,10 @@ class ModelLedger:
                         != outstanding
                         or transcript_start != prior['observation_end']):
                     raise ProviderDenied('Durable model continuation evidence required.')
-                if prior['state'] == 'continuation_required' and (
-                        request.get('segment', []) or prior['declarations'] != declarations_text):
-                    raise ProviderDenied('Corrective continuation input changed.')
+                if prior['state'] == 'continuation_required':
+                    self._verified_declarations(prior)
+                    if request.get('segment', []) or prior['declarations'] != declarations_text:
+                        raise ProviderDenied('Corrective continuation input changed.')
             reused_audit = self.records.round_audit_exists((str(audit_event),))
             if (reused_audit is not None
                     or self.records.call_audit_exists((str(audit_event),)) is not None):
@@ -2184,6 +2204,8 @@ class ModelLedger:
             turn = self.records.turn((subject, message))
             old = self.records.preload_round((subject, message))
             if old is not None:
+                if old['declarations'] is None or old['declarations_digest'] is None:
+                    raise ProviderDenied('Durable model declarations unavailable.')
                 if (old['kind'] != CONTEXT_PRELOAD_KIND or old['binding'] != binding
                         or old['request'] != request_id or old['request_digest'] != request_digest
                         or old['profile'] != profile or old['base_cursor'] != base_cursor
@@ -2191,6 +2213,7 @@ class ModelLedger:
                         or old['observed_calls'] != observed_text
                         or old['observation_receipts'] != receipts_text):
                     raise ProviderDenied('Conflicting model round.')
+                self._verified_declarations(old)
                 if turn is None or turn['binding'] != binding or turn['profile'] != profile:
                     raise ProviderDenied('Model round authority unavailable.')
                 if (self._turn_limit(turn) != round_limit
@@ -2645,15 +2668,7 @@ class ModelLedger:
                 raise ProviderDenied('No-effect model denial carried effect evidence.')
             if outcome == 'unknown' and charged is not None:
                 raise ProviderDenied('Unknown model round cannot release its reservation.')
-            try:
-                declarations = json.loads(row['declarations'])
-                declaration_bytes = bounded_model_json(declarations, MAX_TOOL_BYTES)
-            except (json.JSONDecodeError, TypeError, ProviderDenied) as exc:
-                raise ProviderDenied('Durable model declarations unavailable.') from exc
-            if (declaration_bytes.decode('utf-8') != row['declarations']
-                    or hashlib.sha256(declaration_bytes).hexdigest()
-                    != row['declarations_digest']):
-                raise ProviderDenied('Durable model declarations unavailable.')
+            declarations = self._verified_declarations(row)
             try:
                 declared_names = {declaration['function']['name']
                                   for declaration in declarations}

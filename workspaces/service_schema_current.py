@@ -205,7 +205,7 @@ _UNIFIED_MODEL_LEDGER_SPEC = UnifiedServiceSchemaSpec(
             for table, enabled, proc, secdef in model_ledger_schema_generated.TRIGGERS
         )
     ),
-    catalog_fingerprint='21cbcc9747724fad04ea46af7e7cf0755dbea5c25171d9d34a17963f019435c2',
+    catalog_fingerprint='e3abf5eaabfdb9fd4d1e9cf85cd8d8ba2d003188bdce1274373a3b38755fa94c',
     refusal=MODEL_LEDGER_REFUSAL,
 )
 

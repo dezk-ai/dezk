@@ -19,7 +19,7 @@ from .reviewer_transport import _binding, _encode
 
 REFUSAL = 'Namespace lifecycle unavailable or conflicting.'
 MODEL_TABLES = ('performance_outbox', 'round_tool_reviews', 'browser_call_attempts',
-                'rounds', 'round_turns', 'calls', 'policy_decisions',
+                'rounds', 'round_declarations', 'round_turns', 'calls', 'policy_decisions',
                 'observation_batches', 'observation_gaps', 'observation_generations')
 
 
