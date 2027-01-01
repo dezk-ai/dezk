@@ -375,6 +375,15 @@ class NodeWorldTests(HostnameParentFixture, TestCase):
             unchanged.start()
             unchanged.join(2)
             self.assertFalse(unchanged.is_alive())
+            # Callers with a deadline get a refusal from a held lock, and the holder can enter again.
+            tried = []
+            other = threading.Thread(target=lambda: tried.extend((
+                self.world.lock.acquire(blocking=False), self.world.lock.acquire(timeout=.02))))
+            other.start()
+            other.join(2)
+            self.assertEqual(tried, [False, False])
+            self.assertTrue(self.world.lock.acquire(timeout=.02))
+            self.world.lock.release()
             # A wait inside a nested hold frees the lock, so the last start can end.
             def last_start():
                 with self.world.lock:
