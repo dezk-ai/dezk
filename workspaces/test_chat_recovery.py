@@ -1273,7 +1273,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # and a turn with less than a run's worth of policy life starts fresh.
         import time as clock
         from chat_host import POLICY_HOLD_MARGIN_SECONDS
-        from workspaces.model_protocol import MIN_RUN_SECONDS
+        from workspaces.model_protocol import MAX_RUN_SECONDS, MIN_RUN_SECONDS
         self.host.backend.hostname_egress = SimpleNamespace(
             policy_expiry=lambda state, now: int(clock.time()) + 600)
         self.assertEqual(self.prepare(), 1)
@@ -1306,11 +1306,11 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertIn('reason=policy-expiry', '\n'.join(logs.output))
         self.assertEqual((generation, booted), (2, [1]))
         self.assertEqual(self.host.session['generation'], 2)
-        # A turn joining near the 4-hour session bound starts a fresh generation too;
+        # A turn joining where the 4-hour session bound leaves less than the longest run starts a fresh generation too;
         # a parallel turn or a session with other active turns still refuses instead of ending it.
         from workspaces.bot_dispatch import BOT_SESSION_SECONDS
         self.host.session['policy_deadline'] = None
-        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + MIN_RUN_SECONDS
+        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + MAX_RUN_SECONDS
         with self.assertRaisesRegex(ProviderDenied, 'other agents'):
             self.host.prepare({**self.claim, 'slot': str(uuid4()), 'channel_class': 'parallel'})
         self.assertEqual(self.host.session['generation'], 2)
@@ -1320,7 +1320,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual((generation, booted), (3, [1, 2]))
         self.assertEqual(self.host.session['generation'], 3)
         # With enough session time left, a turn joins without rebooting.
-        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS + 30
+        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + MAX_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS + 30
         with patch('workspaces.computer_host.guest_console_python'):
             self.assertEqual(self.host.prepare({**self.claim, 'slot': str(uuid4())}), 3)
         self.assertEqual(booted, [1, 2])

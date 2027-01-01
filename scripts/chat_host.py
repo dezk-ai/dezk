@@ -48,7 +48,7 @@ from workspaces.dispatch_queue import BOT_CONTEXT_FIELDS, STARTUP_CAPACITY, Reti
 from workspaces.controller_selection import admission_records
 from workspaces.errors import ProviderDenied, StartupCapacityUnavailable
 from workspaces.model_broker import round_timing_checked
-from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MIN_RUN_SECONDS, run_seconds_checked
+from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS, MIN_RUN_SECONDS, run_seconds_checked
 from workspaces.chat_phase_timing import PhaseTimeline
 
 
@@ -523,7 +523,7 @@ class ChatHost:
         if session.get('policy_deadline') is not None and (
                 session['policy_deadline'] - time.monotonic() < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
             return False
-        if session['started'] + BOT_SESSION_SECONDS - time.monotonic() < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS:
+        if session['started'] + BOT_SESSION_SECONDS - time.monotonic() < MAX_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS:
             return False
         return not self.network_fenced(state)
 
@@ -1448,10 +1448,10 @@ class ChatHost:
             stale = 'policy-expiry'
         elif joined and (
                 self.session['started'] + BOT_SESSION_SECONDS - time.monotonic()
-                < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
+                < MAX_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
             # A turn that joins a held session near its 4-hour bound
-            # would inherit only the remaining seconds; end the session and
-            # boot a fresh generation instead.
+            # would inherit only the remaining seconds, fewer than the longest
+            # run needs; end the session and boot a fresh generation instead.
             stale = 'session-bound'
         elif not coexisting and not booted and self.network_fenced(state):
             # The node fenced this generation's network after a policy change
@@ -1529,7 +1529,6 @@ class ChatHost:
         job = self.turn_job(claim)
         if job is not None:
             from workspaces.dispatch_queue import job_deadline
-            from workspaces.model_protocol import MAX_RUN_SECONDS
             return int(min(MAX_RUN_SECONDS, max(JOB_ATTEMPT_FLOOR_SECONDS,
                                                 job_deadline(job, job['paused']) - time.time())))
         reader = getattr(self.model, 'turn_run_seconds', None)
