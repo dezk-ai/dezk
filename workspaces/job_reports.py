@@ -32,7 +32,7 @@ QUIET_NOTE = ('\n\n[Host note for this report: the member does not see the repor
               'still wait for its result: tell them the result now, and show them the files that they asked for. Answer '
               'with exactly "[SILENT]" and nothing else, and no message is shown, only when the member asked for no '
               'result and needs to do nothing, or when other work for the same request still runs and its report will '
-              'tell them. Never translate it or add text to it.]')
+              'tell them. Never translate "[SILENT]" or add text to it.]')
 
 
 def report_text(items):

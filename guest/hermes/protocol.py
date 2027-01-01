@@ -299,11 +299,10 @@ DELEGATE_TASK_MEMBER_DECLARATION["function"]["description"] = (
     .replace("Their summaries return as the result of this call, in this turn. ", "")
     .replace("Their rounds count toward this turn's round limit. ", "")
     + " Each task runs as a background job, unless you set background to false. This turn has a time limit, "
-    "and the user waits until it ends. Before you start the work yourself, decide whether it fits. Hand it "
-    "over as a background job when the user does not want to wait, or when it is long: many files or items, "
-    "a long report, research on many subjects, or a whole program. Keep in the turn what you can finish in a "
-    "few steps, and what the user needs in this reply. The call returns a job id for each task at once, and "
-    "the result comes later as a new message in this conversation. After you start a job, tell the user in "
+    "and the user waits until it ends. Hand the work over as a background job when the user does not want to "
+    "wait, or when it clearly takes you more than three minutes, which is about 20 steps. Do all other work "
+    "yourself in the turn, also when it is difficult or has several files. The call returns a job id for each "
+    "task at once, and the result comes later as a new message in this conversation. After you start a job, tell the user in "
     "one line what runs, and end your turn; do not do the same work yourself, wait or poll. Set background to "
     "false only for short work whose summaries you need to answer in this reply: the call then waits, and the "
     "user waits too. Never set it to false for long work, because this turn would end at its time limit first. "
