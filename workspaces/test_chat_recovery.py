@@ -1426,12 +1426,13 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual(run_class.return_value.publish.call_count, 1)
         # Renewal must not starve while another turn's dispatch holds self.host.lock.
         turn_a = HostTurn(self.claim['slot'])
-        renewed, calls = threading.Event(), []
+        renewed, refused, calls = threading.Event(), threading.Event(), []
         unanswered = ProviderDenied('Host service unavailable.')
         unanswered.rpc_phase, unanswered.rpc_error_class = 'receive', 'TimeoutError'
         def publish():
             calls.append(1)
             if len(calls) == 1:
+                refused.set()
                 raise unanswered  # A slow answer is no denial: the renewal is tried again.
             turn_a.run.grant['expires_at'] += 30
             renewed.set()
@@ -1472,7 +1473,9 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                 # A denial that the service returned ends the renewal at once.
                 turn_a.run.retired, unanswered.rpc_phase, unanswered.rpc_error_class = False, 'response', 'ProviderDenied'
                 calls.clear()
+                refused.clear()
                 with self.host.renewing(turn_a, interval=0.01, margin=15):
+                    self.assertTrue(refused.wait(5))
                     self.assertFalse(renewed.wait(0.05))
                 self.assertEqual(len(calls), 1)
             finally:
