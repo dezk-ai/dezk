@@ -1427,8 +1427,12 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # Renewal must not starve while another turn's dispatch holds self.host.lock.
         turn_a = HostTurn(self.claim['slot'])
         renewed, calls = threading.Event(), []
+        unanswered = ProviderDenied('Host service unavailable.')
+        unanswered.rpc_phase, unanswered.rpc_error_class = 'receive', 'TimeoutError'
         def publish():
             calls.append(1)
+            if len(calls) == 1:
+                raise unanswered  # A slow answer is no denial: the renewal is tried again.
             turn_a.run.grant['expires_at'] += 30
             renewed.set()
         turn_a.run = SimpleNamespace(grant={'expires_at': time.time() + 5}, retired=False, publish=publish)
@@ -1457,11 +1461,17 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
                         release_dispatch.set()
                     self.assertTrue(ok)
                 self.assertFalse(release_dispatch.is_set())
-                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(calls), 2)
                 # A retired run stops renewing even when its grant is near expiry.
                 turn_a.run.retired = True
                 turn_a.run.grant['expires_at'] = time.time() + 5
                 renewed.clear()
+                with self.host.renewing(turn_a, interval=0.01, margin=15):
+                    self.assertFalse(renewed.wait(0.05))
+                self.assertEqual(len(calls), 2)
+                # A denial that the service returned ends the renewal at once.
+                turn_a.run.retired, unanswered.rpc_phase, unanswered.rpc_error_class = False, 'response', 'ProviderDenied'
+                calls.clear()
                 with self.host.renewing(turn_a, interval=0.01, margin=15):
                     self.assertFalse(renewed.wait(0.05))
                 self.assertEqual(len(calls), 1)
