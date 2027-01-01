@@ -1,7 +1,7 @@
 /* ADR 0316 amendment of 2026-12-28: a question that background work asks its member, on the card of a question in the
  * chat. The work waits, and the answer goes to the same work. The content service checks who answers and keeps the first
  * answer; this page decides nothing. An answer is not an approval. */
-import {useState, useSyncExternalStore} from 'react';
+import {useEffect, useState, useSyncExternalStore} from 'react';
 import {ClarificationCard, type ClarificationDraft, type ClarificationQuestion} from './clarification-card';
 import {ConfirmButton} from './confirm';
 import {answerWait} from './time';
@@ -86,6 +86,7 @@ export function BackgroundQuestionCard({conversation, question, disabled = false
   const [resuming, setResuming] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState('');
+  useEffect(() => { setResuming(false); setStopping(false); setStopError(''); }, [key]);
   return <div className="background-question">
     <ClarificationCard key={key} questions={question.questions} disabled={disabled || stopping}
       initialDraft={questionDrafts.get(key)}

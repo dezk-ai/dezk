@@ -34,7 +34,7 @@ export function mountChatPanels(ctx: ChatContext) {
     if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
     const attempt = state.machine.epoch;
     await ctx.transport.request('job_stop', {conversation: owner, job: id});
-    if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
+    if (isEpochActive(state.machine, attempt)) void refreshJobs(attempt);
   };
 
   const view = mount(page.history, {
