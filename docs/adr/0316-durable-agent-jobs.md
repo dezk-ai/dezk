@@ -489,6 +489,12 @@ A model seldom started a background job when nothing but the `background` argume
   The new text started one in 28 of 28 such runs, and in none of 20 runs that needed an answer in the turn.
   On a small local model the new text started one in 9 of 14 such runs, and in none of 10 other runs.
   The measurement does not show the quality of the finished work, or the choice of other models.
+- Work that the model expects to take more than about three minutes goes to a background job, and shorter work stays in the turn (product owner, 2027-01-01).
+  The earlier texts named kinds of long work, such as many files or a long report, and a model then started jobs for work of one or two minutes.
+  The line alone did not change that, because a model takes its own work for much longer than it is.
+  So the instructions also say how fast the model works, and they give the line as about 20 steps.
+  Work that the user does not want to wait for goes to a background job also when it is short.
+  A turn that takes longer than the model expected goes on in the turn until it ends or reaches its time limit.
 - The choice stays the model's.
   These texts are guidance and not a security boundary.
 

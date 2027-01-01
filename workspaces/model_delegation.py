@@ -47,13 +47,19 @@ BACKGROUND_TASK_GUIDANCE = (
     'When you finish, answer with a short summary of what you did and found, with the exact paths, identifiers and '
     'results that the main agent needs. Your answer goes to the main agent later, not to the user.')
 # ADR 0316 amendment of 2026-12-22: a member's own turn that can start a background job decides this first. The
-# text of the tool alone did not move a model that had already begun the work.
+# text of the tool alone did not move a model that had already begun the work. The line between the two is three
+# minutes (product owner, 2027-01-01). A model takes its own work for much longer than it is, so the text says how fast
+# it works. In measured jobs a step took about 9 seconds, and most jobs ended within three minutes.
 LONG_WORK_GUIDANCE = (
-    '\n\n# Long work\nDecide this first, before any other tool call. This turn has a time limit, and the user '
-    'cannot get an answer until it ends. When a request is long (many files or items, a long report, research on '
-    'many subjects, a whole program) or the user does not want to wait for it, your first call is delegate_task, '
-    'which runs it as a background job. Then say in one line what runs and end the turn. Using your tools in this '
-    'turn is for work that takes a few steps, or that the user needs in this reply.')
+    '\n\n# Long work\nDecide this first, before any other tool call. Your first call is delegate_task, which runs the '
+    'work as a background job, in two cases:\n'
+    '- The user does not want to wait, is leaving, or asks for the work in the background. Do this also when the work is '
+    'short.\n'
+    '- The work clearly takes you more than three minutes, which is about 20 steps: dozens of files to read one by one, '
+    'research on many subjects, a report of many pages, or a whole program to build and test.\n'
+    'Then say in one line what runs and end the turn. Do all other work yourself in this turn. You work much faster than '
+    'a person: in three minutes you can read ten files, write and run a script, and make and check a document. A request '
+    'is not long because it is difficult, has many instructions or gives you much time.')
 # Per-broker lists of run-report details; a child starts its own.
 _REPORT_LISTS = ('tool_routing_reasons', 'argument_refusals', 'follow_through_corrections', 'ending_checks',
                  'provider_retries', 'round_timings', 'reply_observations')
