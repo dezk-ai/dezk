@@ -45,6 +45,15 @@ class DemoBootTests(TestCase):
             boot_initial_desktop(self.store, self.owner)
         self.assertEqual(len(self.starts), 1)
         self.assertEqual(self.proofs, [])
+        # The failed start is fenced: it holds no start place, so another computer can start.
+        state = self.store.inspect(self.owner)
+        self.assertEqual((state['state'], state.get('last_fenced_generation')), ('stopped', 1))
+        self.assertFalse(self.backend.running({**state, 'generation': 1}))
+        other = Owner(uuid4(), uuid4(), uuid4())
+        self.store.provision(other, uuid4())
+        self.backend.startup_preparation_limit = 1
+        self.assertEqual(boot_initial_desktop(self.store, other)['state'], 'running')
+        self.assertEqual(boot_initial_desktop(self.store, self.owner)['generation'], 3)
 
     def test_failed_guardian_handle_is_retained_until_independent_fencing(self):
         from contextlib import ExitStack
