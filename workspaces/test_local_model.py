@@ -18,6 +18,7 @@ from .alignment import managed_context
 from .local_model import HostModelGate, OllamaDecoder as EndpointDecoder
 from .model_broker import ModelBroker
 from .model_endpoint_transport import EndpointOllamaTransport
+from .model_protocol import MAX_RUN_SECONDS
 from .test_profiles import CAPACITY, MODEL, TextProfileV1, ollama_endpoint, ollama_profile
 from types import SimpleNamespace
 from scripts.model_delivery_checkpoint import DeliveryCheckpoint
@@ -631,9 +632,11 @@ class LocalTransportTests(IsolatedAsyncioTestCase):
                 try:
                     transport = ollama_transport(gate, text_batch_seconds=0)
                     transport.preflight = AsyncMock()
-                    with patch('workspaces.local_model.aiohttp.ClientSession', return_value=session_for(frames)):
+                    with patch('workspaces.local_model.aiohttp.ClientSession', return_value=session_for(frames)) as opened:
                         stream = transport.events(payload, None)
                         first = await anext(stream)
+                        # A long answer can take a whole turn; the turn's deadline ends it, not the connection.
+                        self.assertGreater(opened.call_args.kwargs['timeout'].total, MAX_RUN_SECONDS)
                         self.assertEqual(first['type'], 'response.output_text.delta')
                         if name == 'abandoned':
                             await stream.aclose()  # The host stops consuming; the provider finishes.

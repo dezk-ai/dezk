@@ -9,7 +9,7 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from .model_protocol import UNAVAILABLE_TOOL
+from .model_protocol import MAX_RUN_SECONDS, UNAVAILABLE_TOOL
 from .anthropic_model import (
     MODEL,
     OPUS_THINKING_MODEL,
@@ -1018,9 +1018,10 @@ class AnthropicTransportTests(IsolatedAsyncioTestCase):
             stop="tool_use", model=OPUS_THINKING_MODEL)
         session, seen = self.session_for(body)
         transport = AnthropicTransport(profile=profile)
-        with patch("workspaces.anthropic_model.aiohttp.ClientSession", return_value=session):
+        with patch("workspaces.anthropic_model.aiohttp.ClientSession", return_value=session) as opened:
             events = [event async for event in transport.events(payload, dict(CREDENTIAL))]
             self.assertTrue(await transport.settle(timeout=5))
+        self.assertGreater(opened.call_args.kwargs["timeout"].total, MAX_RUN_SECONDS)
         self.assertNotIn("private-signature", json.dumps(events))
         self.assertNotIn("thinking", seen[0][1]["json"])
         call_id = events[0]["item"]["call_id"]

@@ -27,8 +27,8 @@ from .conversations import bounded_text
 from .denials import (DiagnosticDenied, metadata_refusal, model_preflight_denied,
                       response_reset_after, response_retry_after, retry_after_seconds)
 from .errors import ProviderDenied
-from .local_model import (KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS, TOOL_CALL_NAMESPACE,
-                          StreamProgress, TextBatcher)
+from .local_model import (CALL_SECONDS, KeptConnection, PROFILE_VALIDATION_REQUEST, TEXT_BATCH_SECONDS,
+                          TOOL_CALL_NAMESPACE, StreamProgress, TextBatcher)
 from .model_family import resolve as resolve_family
 from .completion_policy import CORRECTION
 from .model_ledger import MALFORMED_ECHO_BYTES, json_type_name, truncate_utf8
@@ -901,7 +901,7 @@ class RemoteLlamaTransport(KeptConnection):
         if credential is not None:
             raise ProviderDenied('Remote transport accepts no provider credential.')
         _validate_transport_payload(payload, self.profile)
-        timeout = aiohttp.ClientTimeout(total=600, connect=5, sock_read=self.sock_read_timeout)
+        timeout = aiohttp.ClientTimeout(total=CALL_SECONDS, connect=5, sock_read=self.sock_read_timeout)
         async with self._session(timeout) as session:
             try:
                 self._mark('preflight_started')

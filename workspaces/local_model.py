@@ -32,7 +32,8 @@ from .errors import ProviderDenied
 from .identifiers import DuplicateKeyError, strict_loads
 from .model_broker import ModelNotAttempted
 from .model_protocol import (
-    MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_MESSAGES, MAX_TOOL_CALLS, NAME, encode_context, validate_request,
+    MAX_ANSWER_BYTES, MAX_ARGUMENT_BYTES, MAX_CONTEXT_MESSAGES, MAX_RUN_SECONDS, MAX_TOOL_CALLS, NAME, encode_context,
+    validate_request,
 )
 
 # The Ollama server version a registered endpoint's preflight requires.
@@ -383,6 +384,8 @@ class HostModelGate:
 
 
 TEXT_BATCH_SECONDS = 0.25
+# The whole time of one model call. It is above the longest turn, so the turn's own deadline ends a long answer first.
+CALL_SECONDS = MAX_RUN_SECONDS + 30
 GATE_WAIT_SECONDS = 120  # A turn waits this long for the single resident slot, within its run deadline.
 TEXT_BATCH_BYTES = 256
 
@@ -690,8 +693,7 @@ class OllamaTransport(KeptConnection):
         await self._acquire_gate()
         if timing is not None:
             timing.queue_seconds = timing.monotonic() - wait_started
-        timeout = aiohttp.ClientTimeout(
-            total=330, connect=5, sock_read=self.sock_read_timeout)
+        timeout = aiohttp.ClientTimeout(total=CALL_SECONDS, connect=5, sock_read=self.sock_read_timeout)
         started = False
         try:
             async with self._session(timeout) as session:
