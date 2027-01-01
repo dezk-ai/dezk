@@ -1248,9 +1248,13 @@ class ChatHost:
         if self.deferred_turn(claim) is None or state.get('generation') != claim['generation']:
             raise ProviderDenied('Deferred turn no longer owns the host slot.')
         turn = self.host_turn(claim)
-        turn.deferred = None
         control = turn.channel  # The worker holds its own copy of this end.
-        self.open_turn_window(claim, state, self.turn_run_seconds(claim))
+        try:
+            self.open_turn_window(claim, state, self.turn_run_seconds(claim))
+        finally:
+            # Only after the window is open: a grant renewal asks ``current`` at any moment, and one that found
+            # neither the deferred record nor a window was refused and ended the renewals of the turn.
+            turn.deferred = None
         # The worker declared the browser tools at its start. Their service needs this guest.
         bind_browser = getattr(turn.run, 'bind_browser', None)
         browser = self.browser_turn(claim).get('browser') if callable(bind_browser) else None
