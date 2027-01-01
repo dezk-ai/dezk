@@ -555,6 +555,9 @@ The summary is model output, so each prompt treats it as untrusted data.
 - A report turn can end with `[SILENT]` only when each of its jobs finished.
   The page hides the answer of such a turn as it hides a quiet routine run.
   A report turn with a job that failed, stopped or expired stays visible, also when its answer is `[SILENT]`.
+  The note of the report tells the model that a member who asked for the work still waits for its result (2027-01-01).
+  The earlier note said that nobody waits for an answer, and a model then ended the reports of requested work silently.
+  The note is guidance: the host does not check that a silent report was right.
 - A report is delivered when its turn ends, at the host's `schedule.continue`.
   A retry of `job.report` returns the turn that is written and has not ended, so the host queues one turn.
   Before it returns or delivers a turn, `job.report` links every report that the turn's own record carries, in one transaction.
