@@ -326,6 +326,8 @@ class ServiceLifetimeTests(TestCase):
             processes = {}
             processes['reviewer-0000aaaa'] = Mock(poll=lambda: processes.pop('reviewer-0000aaaa') and 0)
             processes['publisher'] = Mock(poll=lambda: 1)
+            # The worker of a turn that just ended is not a service of the install.
+            processes['model-worker-0000bbbb'] = Mock(poll=lambda: 0)
             # One broker domain process serves these two; its end names both.
             processes['model-authority'] = Mock(is_alive=lambda: False, spec=['is_alive'])
             processes['connector-service'] = Mock(is_alive=lambda: False, spec=['is_alive'])
