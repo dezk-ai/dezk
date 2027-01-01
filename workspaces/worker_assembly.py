@@ -155,8 +155,8 @@ def turn_run_seconds(turn):
     return presentation.run_limit if isinstance(presentation, Presentation) else DEFAULT_RUN_SECONDS
 
 
-# The default 300-second run deadline also covers provider setup and worker
-# cleanup. A socket read bound at that ceiling cannot report first.
+# The shortest run deadline (MIN_RUN_SECONDS) also covers provider setup and
+# worker cleanup. A socket read bound at that deadline cannot report first.
 def select_transport(mode, profile, *, gate, scripted=None, checkpoint=None, sock_read_timeout=270):
     if mode.local_tools:
         if scripted is None:

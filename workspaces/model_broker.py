@@ -100,14 +100,14 @@ from .tool_provenance import (BROWSER_TOOL_NAMES as BROWSER_TOOL_NAMES,
 from .model_family import Presentation
 from .model_follow_through import RepeatedProse as RepeatedProse, strip_text_tool_call as strip_text_tool_call
 from .model_protocol import call_observer as call_observer
-from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS,
-                             DEFAULT_RUN_SECONDS as DEFAULT_RUN_SECONDS, DEFAULT_TURN_ROUNDS,
+from .model_protocol import (CORRECTION_LIMITS, MODEL_CORRECTION_LIMIT, DEFAULT_ROUNDS, DEFAULT_TURN_ROUNDS,
                              MAX_DECLARED_TOOLS as MAX_DECLARED_TOOLS, MAX_FRAME_BYTES as MAX_FRAME_BYTES,
                              MAX_RECORD_BYTES as MAX_RECORD_BYTES,
                              LEGACY_ANSWER_BYTES as LEGACY_ANSWER_BYTES,
                              LEGACY_ARGUMENT_BYTES as LEGACY_ARGUMENT_BYTES,
                              MAX_ROUND_ARGUMENT_BYTES as MAX_ROUND_ARGUMENT_BYTES, _encoded_size as _encoded_size,
-                             MAX_ROUNDS, MAX_RUN_SECONDS as MAX_RUN_SECONDS, UNAVAILABLE_DECLARATION,
+                             MAX_ROUNDS, MAX_RUN_SECONDS as MAX_RUN_SECONDS, MIN_RUN_SECONDS as MIN_RUN_SECONDS,
+                             UNAVAILABLE_DECLARATION,
                              UNAVAILABLE_TOOL as UNAVAILABLE_TOOL, UndeclaredModelTool as UndeclaredModelTool,
                              build_plugin_frame as build_plugin_frame, round_limit_checked,
                              MAX_TOOLS as MAX_TOOLS, MAX_TOOL_BYTES, MAX_TOOL_CALLS as MAX_TOOL_CALLS,

@@ -17,7 +17,7 @@ from .admission_owner import owner_checked
 from .controller_selection import admission_records
 from .edition import audit_accepted
 from .errors import ProviderDenied, StartupCapacityUnavailable
-from .model_protocol import DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS
+from .model_protocol import MAX_RUN_SECONDS
 from .policy_decision import (PolicyDecisionStore, compile_policy_input,
                               compile_terminal_outcome)
 from . import env as dezk_env
@@ -39,9 +39,7 @@ COEXISTING_CAPABILITIES = frozenset({
 })
 
 
-# One admitted turn: the channel's deadline across all rounds (ADR 0024).
-RUN_SECONDS = DEFAULT_RUN_SECONDS  # A multi-round tool turn on a slow provider (2026-09-18: 7 rounds at 18-28 s each)
-# ADR 0024 amendment 2026-10-04: a model family may bind a longer run, up to
+# ADR 0024 amendment 2026-10-04: a model family may bind its own run time, up to
 # MAX_RUN_SECONDS; every check that bounds a run deadline uses the maximum.
 
 # A bot session (ADR 0041): the generation a guest-tools bot keeps between

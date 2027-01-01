@@ -26,7 +26,7 @@ from workspaces.service_rpc import rpc
 from workspaces.edition import EditionRefused
 from workspaces.extensions import check_guard, required_around, required_run
 from workspaces.errors import ProviderDenied
-from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
+from workspaces.model_protocol import MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT, MIN_RUN_SECONDS
 from workspaces.models import Workspace
 from .company_tabs import labelled
 from .edition_features import offered_roles
@@ -481,7 +481,7 @@ def home_context(request):
                          for value, label in ModelEndpoint.Kind.choices] if can_select_model else []),
         'model_endpoint_bounds': {'context': CONTEXT_TOKENS, 'output': OUTPUT_TOKENS, 'known_output': KNOWN_OUTPUT_LIMITS,
                                   # ADR 0289: the platform bounds of a model's round limit and run time.
-                                  'rounds': (MIN_ROUND_LIMIT, MAX_ROUNDS), 'run_seconds': (DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS)},
+                                  'rounds': (MIN_ROUND_LIMIT, MAX_ROUNDS), 'run_seconds': (MIN_RUN_SECONDS, MAX_RUN_SECONDS)},
         'model_tests_offered': bool(settings.MODEL_SELECTION_REGISTRY_SOCKET),
         **_served_mode_context(),
         **_connector_catalog_context(member, company_tabs, bool(member and (C.CATALOG in permissions))),

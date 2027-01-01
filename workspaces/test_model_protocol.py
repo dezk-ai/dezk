@@ -330,7 +330,7 @@ class ModelProtocolTests(SimpleTestCase):
         self.assertEqual(validate_turn_event(event), event)
         # The host counts the turn's rounds, so the event names no round limit.
         self.assertNotIn("round_limit", event)
-        # ADR 0024 amendment 2026-10-04: only a run longer than the default is named.
+        # ADR 0024 amendment 2026-10-04: only a run longer than the minimum is named.
         self.assertNotIn("run_seconds", event)
         self.assertNotIn("run_seconds", build_turn_event("text", "cache", run_seconds=300))
         self.assertEqual(build_turn_event("text", "cache", run_seconds=900)["run_seconds"], 900)

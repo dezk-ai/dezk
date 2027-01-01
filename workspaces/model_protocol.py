@@ -78,10 +78,14 @@ DEFAULT_ROUNDS = 8
 MIN_ROUND_LIMIT = 2
 # ADR 0024 amendment 2026-10-04: one admitted turn's run time. The host binds a
 # turn's run deadline once at admission, from the family presentation of the
-# model the turn resolves to (ADR 0111 run_seconds), within this maximum; the
+# model the turn resolves to (ADR 0111 run_seconds), within these bounds; the
 # default applies to every other turn. An application guard.
-DEFAULT_RUN_SECONDS = 300
+# The minimum is also what a turn event without run_seconds means, so it must equal
+# DEFAULT_RUN_SECONDS in guest/hermes/protocol.py.
+MIN_RUN_SECONDS = 300
 MAX_RUN_SECONDS = 900
+# 300 s cut off a slow model in the middle of one long step, and the work of that step was lost.
+DEFAULT_RUN_SECONDS = MAX_RUN_SECONDS
 # ADR 0068: corrective continuations a turn may take; a second or third one only after
 # a round that made tool calls (amendments 2026-10-06 and 2026-11-17).
 # Owner, 2026-11-17: no fixed cap; a turn's limit is MAX_ROUNDS, and the rounds bound it.
@@ -660,8 +664,8 @@ def round_limit_checked(value):
 
 
 def run_seconds_checked(value):
-    """One admitted turn's run time: an integer from the default to the platform maximum."""
-    if type(value) is not int or not DEFAULT_RUN_SECONDS <= value <= MAX_RUN_SECONDS:
+    """One admitted turn's run time: an integer from the platform minimum to the maximum."""
+    if type(value) is not int or not MIN_RUN_SECONDS <= value <= MAX_RUN_SECONDS:
         raise ProviderDenied("Invalid model turn run time.")
     return value
 
@@ -930,10 +934,10 @@ def validate_turn_event(value):
     _text(value["cache_label"], MAX_CACHE_LABEL_BYTES)
     if not value["cache_label"]:
         raise ProviderDenied("Invalid turn cache label.")
-    # Only a turn bound longer than the default names its run time, so a
-    # default turn's event is unchanged for an older guest.
+    # Only a turn bound longer than the minimum names its run time: to a guest,
+    # an event without one means the minimum.
     if "run_seconds" in value and (type(value["run_seconds"]) is not int
-                                   or not DEFAULT_RUN_SECONDS < value["run_seconds"] <= MAX_RUN_SECONDS):
+                                   or not MIN_RUN_SECONDS < value["run_seconds"] <= MAX_RUN_SECONDS):
         raise ProviderDenied("Invalid turn run time.")
     if ("observation_sequence_start" in value
             and (type(value["observation_sequence_start"]) is not int
@@ -1050,7 +1054,7 @@ def _turn_extension():
 
 
 def build_turn_event(text, cache_label, host_tools=None, programmatic_reads=None, plugins=None,
-                     *, catalog=None, run_seconds=DEFAULT_RUN_SECONDS,
+                     *, catalog=None, run_seconds=MIN_RUN_SECONDS,
                      bot_memory=None, mcp_servers=(),
                      extension=None, host_driven=False, turn_name=None):
     value = {"operation": "turn", "schema": 1, "text": text, "cache_label": cache_label}
@@ -1061,7 +1065,7 @@ def build_turn_event(text, cache_label, host_tools=None, programmatic_reads=None
         value["driver"] = "host"
     if bot_memory is not None:
         value["bot_memory"] = bot_memory
-    if run_seconds != DEFAULT_RUN_SECONDS:
+    if run_seconds != MIN_RUN_SECONDS:
         value["run_seconds"] = run_seconds
     if plugins:
         value["plugins"] = plugins

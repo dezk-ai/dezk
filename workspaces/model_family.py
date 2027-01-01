@@ -17,7 +17,7 @@ import re
 
 from .conversations import bounded_text
 from .errors import ProviderDenied
-from .model_protocol import DEFAULT_TURN_ROUNDS, DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
+from .model_protocol import DEFAULT_TURN_ROUNDS, DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT, MIN_RUN_SECONDS
 
 REASONING_EFFORTS = ('none', 'low', 'medium', 'high', 'xhigh')
 DIALECTS = ('anthropic-messages', 'openai-chat', 'openai-api', 'bedrock-converse')
@@ -64,7 +64,7 @@ class Presentation:
     frequent_host_tools: tuple[str, ...] = ()
     # The turn's round limit within the platform maximum; None is DEFAULT_TURN_ROUNDS.
     max_rounds: int | None = None
-    # The turn's run time in seconds, from the default to the platform
+    # The turn's run time in seconds, from the platform minimum to the
     # maximum; None is DEFAULT_RUN_SECONDS.
     run_seconds: int | None = None
     # The OpenAI API takes this family's tool calls on Chat Completions. Every other model at the OpenAI API,
@@ -115,7 +115,7 @@ class Presentation:
                                             or not MIN_ROUND_LIMIT <= self.max_rounds <= MAX_ROUNDS):
             raise ProviderDenied('Invalid model family round limit.')
         if self.run_seconds is not None and (type(self.run_seconds) is not int
-                                             or not DEFAULT_RUN_SECONDS <= self.run_seconds <= MAX_RUN_SECONDS):
+                                             or not MIN_RUN_SECONDS <= self.run_seconds <= MAX_RUN_SECONDS):
             raise ProviderDenied('Invalid model family run time.')
         # The round limit, run time, sampling and reasoning effort are an administrator's settings of one
         # model, not measured presentation: a neutral presentation takes them too (ADR 0289).

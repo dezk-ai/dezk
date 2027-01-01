@@ -435,9 +435,9 @@ def checked_sampling(sampling):
 
 def checked_turn_limits(round_limit, run_seconds):
     """The round limit and run time a save stores: 0 for the family's, else within the platform bounds."""
-    from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
+    from workspaces.model_protocol import MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT, MIN_RUN_SECONDS
     for value, low, high, name in ((round_limit, MIN_ROUND_LIMIT, MAX_ROUNDS, 'Round limit'),
-                                   (run_seconds, DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS, 'Run time')):
+                                   (run_seconds, MIN_RUN_SECONDS, MAX_RUN_SECONDS, 'Run time')):
         if type(value) is not int or (value and not low <= value <= high):
             raise ValidationError(f'{name} must be from {low} to {high}, or empty for the default.')
     return round_limit, run_seconds

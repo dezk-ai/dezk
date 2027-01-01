@@ -48,7 +48,7 @@ The phases at the end give the order.
 2. **Subagents.**
    A `delegate_task` child runs inside its parent's turn (`run_task` and `run_delegation` in `workspaces/bot_turn_loop.py`, and `workspaces/model_delegation.py`).
    It uses the parent's round sequence, round limit, run deadline, model, profile and key.
-   The run deadline is 300 seconds by default and 900 seconds at most (`DEFAULT_RUN_SECONDS` and `MAX_RUN_SECONDS` in `workspaces/model_protocol.py`).
+   The run deadline is 900 seconds by default and at most, and 300 seconds at least (`DEFAULT_RUN_SECONDS`, `MAX_RUN_SECONDS` and `MIN_RUN_SECONDS` in `workspaces/model_protocol.py`).
    The parent waits for each child.
    The member cannot see or stop one child.
 3. **Triggers.**
