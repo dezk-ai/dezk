@@ -50,3 +50,8 @@ iframe { display: block; width: 100%; height: 480px; border: 1px solid var(--lin
   #dezk-page-print-root .pk-table thead { display: table-header-group; }
 }
 .dezk-badge-mark { width: 14px; height: 14px; flex: none; }
+.published-link-banner { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); }
+.published-link-banner .note { margin: 0 0 6px; }
+.published-link-code { display: block; margin: 0 0 8px; padding: 4px 6px; border: 1px solid var(--line); font: 0.8125rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.published-link-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.published-link-actions .published-print { margin: 0; }

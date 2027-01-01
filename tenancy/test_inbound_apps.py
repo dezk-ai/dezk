@@ -716,8 +716,29 @@ class InboundAppTests(TestCase):
             self.assertEqual(PublishedPage.objects.get(pk=followed['id']).module, 'export default function P(){return 2}')
             # Only the document of a following page may ask this site for its version (ADR 0280, an exception to ADR 0224).
             send(reverse('published-page-action', args=[followed['id'], 'public']))
+            from .models import Connector, HostnamePolicyDocument, Team
+            priv_team = Team.objects.create(organization=self.company, name='PrivateLinkTeam', revision=1)
+            HostnamePolicyDocument.objects.create(
+                organization=self.company, created_by=self.admin, revision=100, mode='defaults-plus-team',
+                company_defaults=['public-docs.example.test'],
+                team_grants={str(priv_team.pk): ['secret-team.example.test']},
+                company_locks=['locked.example.test'],
+            )
+            Connector.objects.create(organization=self.company, revision=1, label='pubconn', kind=Connector.Kind.MCP,
+                                     origin='https://public-conn.example.test', audience='everyone', enabled=True, created_by=self.admin)
+            Connector.objects.create(organization=self.company, revision=1, label='privconn', kind=Connector.Kind.MCP,
+                                     origin='https://private-conn.example.test', audience=[str(priv_team.pk)], enabled=True, created_by=self.admin)
             shown = Client().get(f"/p/{PublishedPage.objects.get(pk=followed['id']).page_id}/")
             self.assertIn("connect-src 'self'", shown['Content-Security-Policy'])
+            # Anonymous public pages never leak internal company allow/deny/team hostnames.
+            import re as _re
+            match = _re.search(rb'<script id="published-page-data" type="application/json">(.*?)</script>', shown.content)
+            self.assertIsNotNone(match)
+            pub_payload = json.loads(match.group(1).decode('utf-8'))
+            self.assertEqual(pub_payload['links'], {'mode': 'confirm', 'allow': [], 'deny': [], 'copy_allowed': True, 'reason': ''})
+            for leaked in (b'public-docs.example.test', b'public-conn.example.test', b'locked.example.test',
+                           b'secret-team.example.test', b'private-conn.example.test'):
+                self.assertNotIn(leaked, shown.content)
             # The document says when the share last took a new version.
             changed = PublishedPage.objects.get(pk=followed['id']).updated_at.astimezone(dt_timezone.utc)
             self.assertIn(f'datetime="{changed.isoformat()}">{changed:%-d %b %Y, %H:%M} UTC'.encode(), shown.content)

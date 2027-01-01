@@ -18,8 +18,8 @@ import {accountPageOf, agentSectionOf, isNonBotView, movedAccountSection, pageOf
 
 export function useShellPolicies(data: Bootstrap) {
   const {shell} = data;
-  useEffect(() => setPagesAllowed(Boolean(shell.pages), Boolean(shell.page_publishing), shell, Boolean(shell.file_sharing)),
-    [shell.pages, shell.page_publishing, shell, shell.file_sharing]);
+  useEffect(() => setPagesAllowed(Boolean(shell.pages), Boolean(shell.page_publishing), shell, Boolean(shell.file_sharing), shell.page_links ?? null),
+    [shell.pages, shell.page_publishing, shell, shell.file_sharing, shell.page_links]);
   // ADR 0305: read-aloud follows the company's browser voice setting and keeps this member's choices apart.
   const voiceOwner = data.account.memberships.find(item => item.selected)?.id || '';
   useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner, Boolean(shell.voice?.provider_voice),

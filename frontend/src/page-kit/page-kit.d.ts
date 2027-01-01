@@ -22,8 +22,8 @@ declare module 'page-kit' {
   /** One figure with a label; `change` is a signed fraction, for example 0.12 for +12%. */
   export function Stat(props: {label: string; value: ReactNode; change?: number; note?: string; tone?: Tone}): ReactNode;
   export function Badge(props: {tone?: Tone; children?: ReactNode}): ReactNode;
-  /** Asks the chat to open an https address; the member sees it and presses Open there. */
-  export function Link(props: {href: string; children?: ReactNode}): ReactNode;
+  /** Opens an https address in a new tab after click/keyboard activation, honoring company link policy. */
+  export function Link(props: {href: string; children?: ReactNode; copy?: boolean}): ReactNode;
   /** When the data was read; `stale` marks a value kept from an earlier read. */
   export function Freshness(props: {asOf: string; stale?: boolean; source?: string}): ReactNode;
 
@@ -32,6 +32,7 @@ declare module 'page-kit' {
     label?: string;
     align?: 'start' | 'end';
     sortable?: boolean;
+    href?: (keyof R & string) | ((row: R) => string | null | undefined);
     format?: (value: R[keyof R], row: R) => ReactNode;
   };
   /** A table that sorts by a column, searches its text, wraps prose cells when `wrap` is set, and shows `pageSize` rows at a time. */

@@ -41,7 +41,10 @@ These props are not the props of other chart or UI libraries:
 - `Tabs`: `value`, `onChange` and `tabs`, a list of `{value, label}`.
 - `Select` and `SegmentedControl`: `label`, `value`, `onChange` and `options`, a list of strings or `{value, label}`.
 - `Slider`: `label`, `value`, `min`, `max`, `step`, `onChange`.
-- `Table`: `rows`, `columns` (`{key, label, align, sortable, format}`; `align` is `'start'` or `'end'`, never `'left'` or `'right'`), plus optional `wrap` (wraps prose cells neatly while keeping numeric columns `'end'`/`nowrap`) and `rowTone` (`row => 'total' | 'good' | 'warning' | 'bad' | undefined` to style summary and total rows).
+- `Table`: `rows`, `columns` (`{key, label, align, sortable, href, format}`; `align` is `'start'` or `'end'`, never `'left'` or `'right'`), plus optional `wrap` (wraps prose cells neatly while keeping numeric columns `'end'`/`nowrap`) and `rowTone` (`row => 'total' | 'good' | 'warning' | 'bad' | undefined` to style summary and total rows).
+- `Link`: `<Link href={url}>Label</Link>` (optional `copy={false}`). Opens validated `https://` URLs in a new tab after click or keyboard activation with a separate Copy button, honoring company link policy. When a link is blocked, Dezk explains why and offers Copy only when policy allows.
+- Clickable table cells: set `href: 'url'` (or `href: row => row.url`) on a `Table` column so the cell text renders as a `<Link>` with a Copy button:
+  `{key: 'title', label: 'Merge request', href: 'web_url'}`
 
 Use React state for what the member changes on the page, such as a tab, a filter, a slider, or clicking a `FlowDiagram` node to drive a detail `Card`.
 Add a chart only when the data has a time or a category to compare.

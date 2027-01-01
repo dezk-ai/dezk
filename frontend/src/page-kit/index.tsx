@@ -10,10 +10,19 @@ export type Tone = 'neutral' | 'good' | 'warning' | 'bad';
 type Row = Record<string, unknown>;
 
 const DataContext = createContext<unknown>({});
+const CopyAllowedContext = createContext<boolean>(true);
+const copyListeners = new Set<(href: string, ok: boolean) => void>();
+
+/** Notifies rendered Link components of a parent clipboard result. Not in page-kit.d.ts. */
+export function __notifyLinkCopied(href: string, ok: boolean) {
+  copyListeners.forEach(listener => listener(href, ok));
+}
 
 /** The frame's root: the page's data for usePageData. Not in page-kit.d.ts. */
-export function __PageRoot({data, children}: {data: unknown; children?: ReactNode}) {
-  return <DataContext.Provider value={data}>{children}</DataContext.Provider>;
+export function __PageRoot({data, copyAllowed = true, children}: {data: unknown; copyAllowed?: boolean; children?: ReactNode}) {
+  return <DataContext.Provider value={data}>
+    <CopyAllowedContext.Provider value={copyAllowed}>{children}</CopyAllowedContext.Provider>
+  </DataContext.Provider>;
 }
 
 export function usePageData<T = Record<string, unknown>>(): T {
@@ -117,11 +126,52 @@ export function Badge({tone = 'neutral', children}: {tone?: Tone; children?: Rea
   return <span className={`pk-badge pk-tone-${tone}`}>{children}</span>;
 }
 
-/* Owner, 2026-11-15: a page opens no address itself. Link asks the chat page, which shows the
- * whole address and opens it in a new tab only when the member presses Open there. */
-export function Link({href, children}: {href: string; children?: ReactNode}) {
-  return <button type="button" className="pk-link" title={href}
-    onClick={() => window.parent.postMessage({type: 'page-open', href: String(href)}, '*')}>{children ?? href}</button>;
+/* ADR 0224: a page opens no address itself. Link sends page-open / page-copy to the parent,
+ * which checks user activation, validates the https address, and enforces company link policy. */
+function CopyIcon() {
+  return <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/>
+    <path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/>
+  </svg>;
+}
+
+function CheckIcon() {
+  return <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m3.5 8.5 3 3 6-6.5"/>
+  </svg>;
+}
+
+export function Link({href, children, copy = true}: {href: string; children?: ReactNode; copy?: boolean}) {
+  const copyAllowed = useContext(CopyAllowedContext);
+  const [copied, setCopied] = useState(false);
+  const target = String(href);
+  useEffect(() => {
+    let timer = 0;
+    const onResult = (resultHref: string, ok: boolean) => {
+      if (!ok || resultHref !== target) return;
+      setCopied(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setCopied(false), 1500);
+    };
+    copyListeners.add(onResult);
+    return () => {
+      window.clearTimeout(timer);
+      copyListeners.delete(onResult);
+    };
+  }, [target]);
+  return <span className="pk-link-wrap">
+    <button type="button" className="pk-link" title={target}
+      onClick={event => {
+        if (!event.isTrusted) return;
+        window.parent.postMessage({type: 'page-open', href: target}, '*');
+      }}>{children ?? target}</button>
+    {copy !== false && copyAllowed && <button type="button" className={`pk-link-copy${copied ? ' is-copied' : ''}`}
+      title={copied ? 'Copied' : 'Copy link'} aria-label={copied ? 'Link copied' : 'Copy link'}
+      onClick={event => {
+        if (!event.isTrusted) return;
+        window.parent.postMessage({type: 'page-copy', href: target}, '*');
+      }}>{copied ? <CheckIcon/> : <CopyIcon/>}</button>}
+  </span>;
 }
 
 export function Stat({label, value, change, note, tone}: {label: string; value: ReactNode; change?: number; note?: string; tone?: Tone}) {
@@ -147,6 +197,7 @@ export function Freshness({asOf, stale, source}: {asOf: string; stale?: boolean;
 }
 
 export type Column<R> = {key: keyof R & string; label?: string; align?: 'start' | 'end'; sortable?: boolean;
+  href?: (keyof R & string) | ((row: R) => string | null | undefined);
   format?: (value: R[keyof R], row: R) => ReactNode};
 
 const compare = (a: unknown, b: unknown) => typeof a === 'number' && typeof b === 'number' ? a - b
@@ -189,8 +240,13 @@ export function Table<R extends Row>({rows, columns, search = false, pageSize = 
           const trTone = rowTone?.(row);
           return <tr key={index} className={trTone ? `pk-row-${trTone}` : undefined}>{columns.map(column => {
             const end = ends.get(column.key);
+            const cell = column.format ? column.format(row[column.key], row) : text(row[column.key]);
+            const rawHref = column.href
+              ? (typeof column.href === 'function' ? column.href(row) : row[column.href])
+              : null;
+            const linkHref = typeof rawHref === 'string' && rawHref.trim() ? rawHref.trim() : null;
             return <td key={column.key} className={end ? 'pk-end' : undefined}>
-              {column.format ? column.format(row[column.key], row) : text(row[column.key])}</td>;
+              {linkHref ? <Link href={linkHref}>{cell}</Link> : cell}</td>;
           })}</tr>;
         })}</tbody>
       </table>

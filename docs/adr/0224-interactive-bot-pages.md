@@ -445,3 +445,27 @@ The content security policy is the one that this record states; the hash of the 
 The desktop frame changes in the same way.
 The frontend build puts its script and noVNC into one classic script.
 This amendment does not change the answers of published apps, which have their own rules.
+
+## Amendment — 2027-01-01: direct policy-checked dashboard links and copy
+
+This amendment updates the 2026-11-15 section "A page asks to open a link".
+A dashboard author can mark text with `<Link href={url}>Label</Link>` (optional `copy={false}`) or mark a table column with `href: 'url'` or `href: row => row.url`.
+The frame keeps `sandbox="allow-scripts"` and never opens addresses directly.
+
+1. When the member clicks or presses Enter on a link, `Link` sends `page-open` to the parent page (in chat or on a published page).
+   A separate copy control sends `page-copy`.
+2. The parent page checks active user activation (`navigator.userActivation.isActive`) and confirms focus is inside the frame (`document.activeElement === frame`), validates the destination (`https:` only, at most 2048 characters, no control characters, no embedded credentials, and no IP-literal or localhost host), and checks the company link policy derived from the existing hostname policy and enabled offered connector origins.
+3. `allow-all` permits any valid `https:` host not listed in `company_locks`, `company_restrictions`, platform denials, or mandatory mediation, and carries trusted hosts (`company_defaults`, active `team_grants`, and enabled offered connector origins) in `allow`.
+   `defaults-plus-team` permits `company_defaults`, active `team_grants`, and enabled offered connector origins minus denies.
+   `team-only` permits active `team_grants` and enabled offered connector origins minus denies.
+   `none`, lockdown, `unmediated_routes=False`, or `interactive_pages=False` sets `mode='blocked'` with `copy_allowed=False`.
+   Anonymous published pages (`/p/<id>/`) use `confirm` or `blocked` mode and never include internal company allow or deny host lists.
+   A missing or malformed link policy fails closed (`blocked`, `copy_allowed=False`).
+4. Direct one-click `window.open(href, '_blank', 'noopener,noreferrer')` applies only when the URL appears verbatim in the page's static `data` snapshot and its host is on the explicit `allow` list.
+   Other permitted URLs (including non-allowlisted hosts under `allow-all`, dynamically constructed URLs, and anonymous published-page links), popup blocks, or browsers without user activation show an explicit confirmation banner with the full address, Open in new tab, Copy link (where allowed), and Dismiss.
+5. When blocked, the parent explains why and offers Copy link only when policy allows copying (yes for popup-blocked, confirm, and allowlist misses where `copy_allowed=True`; no for invalid addresses, explicit denies, and `blocked` mode).
+   An existing banner stays in place until dismissed, including across failed `page-copy` messages.
+
+The frame sandbox is a browser control.
+The parent activation check, URL validation, and company link policy check are application guards, not operating-system boundaries.
+This amendment does not add a new Company Security setting, does not change the network policy compiler, and does not cover links inside non-page HTML files.

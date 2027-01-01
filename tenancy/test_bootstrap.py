@@ -275,20 +275,87 @@ class BootstrapTests(TestCase):
             self.assertTrue(self.bootstrap()[1]['shell']['alerts'])
         # ADR 0224 test 8: pages run only with a network rule other than "No egress", the
         # unmediated routes and interactive pages controls on, and no lockdown.
-        from .models import HostnamePolicyDocument, RegulatedProfileRevision
+        from django.utils import timezone
+        from .models import Connector, HostnamePolicyDocument, PolicyTeamMembership, RegulatedProfileRevision, Team
         from .security_control_contract import DEFAULTS
         pages = lambda: self.bootstrap()[1]['shell']['pages']
+        page_links = lambda: self.bootstrap()[1]['shell']['page_links']
         self.assertFalse(pages())
+        self.assertEqual(page_links()['mode'], 'blocked')
+        self.assertFalse(page_links()['copy_allowed'])
         admin = cutover_roles(assign_roles(self.member, Membership.Role.SECURITY_ADMIN))
         HostnamePolicyDocument.objects.create(organization=self.company, created_by=admin, revision=1, mode='none')
         self.assertFalse(pages())
-        HostnamePolicyDocument.objects.create(organization=self.company, created_by=admin, revision=2, mode='team-only')
+        self.assertEqual(page_links()['mode'], 'blocked')
+        self.assertFalse(page_links()['copy_allowed'])
+        # Connector hosts are included only when enabled, offered to this member, and on https.
+        eng_team = Team.objects.create(organization=self.company, name='Eng', revision=1)
+        other_team = Team.objects.create(organization=self.company, name='Other', revision=1)
+        PolicyTeamMembership.objects.create(team=eng_team, subject=self.member, revision=1, starts_at=timezone.now())
+        Connector.objects.create(organization=self.company, revision=1, label='git-reviews', kind=Connector.Kind.MCP,
+                                 origin='https://git.example.test', audience=[str(eng_team.pk)], enabled=True, created_by=admin)
+        Connector.objects.create(organization=self.company, revision=1, label='secret', kind=Connector.Kind.MCP,
+                                 origin='https://other.example.test', audience=[str(other_team.pk)], enabled=True, created_by=admin)
+        Connector.objects.create(organization=self.company, revision=1, label='disabled', kind=Connector.Kind.MCP,
+                                 origin='https://off.example.test', audience='everyone', enabled=False, created_by=admin)
+        HostnamePolicyDocument.objects.create(
+            organization=self.company, created_by=admin, revision=2, mode='team-only',
+            company_defaults=['docs.example.test'],
+            team_grants=dict(sorted({str(eng_team.pk): ['eng.example.test'], str(other_team.pk): ['other-grant.example.test']}.items())),
+            company_locks=['blocked.example.test'],
+            company_restrictions=['restricted.example.test'],
+        )
         self.assertTrue(pages())
+        with self.subTest('page_links_team_only'):
+            policy = page_links()
+            self.assertEqual(policy['mode'], 'allowlist')
+            self.assertTrue(policy['copy_allowed'])
+            self.assertIn('eng.example.test', policy['allow'])
+            self.assertIn('git.example.test', policy['allow'])
+            self.assertNotIn('docs.example.test', policy['allow'])
+            self.assertNotIn('other.example.test', policy['allow'])
+            self.assertNotIn('other-grant.example.test', policy['allow'])
+            self.assertNotIn('off.example.test', policy['allow'])
+            self.assertIn('blocked.example.test', policy['deny'])
+            self.assertIn('restricted.example.test', policy['deny'])
+        HostnamePolicyDocument.objects.create(
+            organization=self.company, created_by=admin, revision=3, mode='defaults-plus-team',
+            company_defaults=['docs.example.test'],
+            team_grants={str(eng_team.pk): ['eng.example.test']},
+            company_locks=['blocked.example.test'],
+        )
+        with self.subTest('page_links_defaults_plus_team'):
+            policy = page_links()
+            self.assertEqual(policy['mode'], 'allowlist')
+            self.assertIn('docs.example.test', policy['allow'])
+            self.assertIn('eng.example.test', policy['allow'])
+            self.assertIn('git.example.test', policy['allow'])
+            self.assertIn('blocked.example.test', policy['deny'])
+        HostnamePolicyDocument.objects.create(
+            organization=self.company, created_by=admin, revision=4, mode='allow-all',
+            company_defaults=['docs.example.test'],
+            team_grants={str(eng_team.pk): ['eng.example.test']},
+            company_locks=['blocked.example.test'],
+        )
+        with self.subTest('page_links_allow_all'):
+            policy = page_links()
+            self.assertEqual(policy['mode'], 'allow-all')
+            self.assertTrue(policy['copy_allowed'])
+            self.assertIn('docs.example.test', policy['allow'])
+            self.assertIn('eng.example.test', policy['allow'])
+            self.assertIn('git.example.test', policy['allow'])
+            self.assertIn('blocked.example.test', policy['deny'])
+        HostnamePolicyDocument.objects.create(
+            organization=self.company, created_by=admin, revision=5, mode='team-only',
+            company_defaults=['docs.example.test'],
+        )
         for revision, change in enumerate(({'interactive_pages': False}, {'unmediated_routes': False}), 1):
             with self.subTest(change=change):
                 RegulatedProfileRevision.objects.create(organization=self.company, revision=revision, state='off',
                                                         controls={**DEFAULTS, **change}, reason='Fixture', created_by=admin)
                 self.assertFalse(pages())
+                self.assertEqual(page_links()['mode'], 'blocked')
+                self.assertFalse(page_links()['copy_allowed'])
         RegulatedProfileRevision.objects.create(organization=self.company, revision=3, state='off',
                                                 controls=dict(DEFAULTS), reason='Fixture', created_by=admin)
         self.assertTrue(pages())

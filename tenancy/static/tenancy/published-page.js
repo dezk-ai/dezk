@@ -406,9 +406,191 @@
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.setAttribute('allow', '');
   var loads = 0, sent = false, closed = false;
+  var LINK_LIMIT = 2048;
+  var CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+  var IPV4_LIKE = /^(?:\d{1,3}|0x[0-9a-f]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+)){0,3}$/i;
+  var rawPolicy = page.links && typeof page.links === 'object' ? page.links : null;
+  function normalizeList(items) {
+    if (!Array.isArray(items)) return [];
+    var out = [];
+    for (var i = 0; i < items.length; i++) {
+      if (typeof items[i] !== 'string') continue;
+      var cleaned = items[i].trim().toLowerCase().replace(/\.+$/, '');
+      if (cleaned) out.push(cleaned);
+    }
+    return out;
+  }
+  var linkPolicy = rawPolicy ? {
+    mode: rawPolicy.mode === 'allow-all' || rawPolicy.mode === 'allowlist' || rawPolicy.mode === 'confirm' || rawPolicy.mode === 'blocked' ? rawPolicy.mode : 'blocked',
+    allow: normalizeList(rawPolicy.allow),
+    deny: normalizeList(rawPolicy.deny),
+    copy_allowed: rawPolicy.mode !== 'blocked' && rawPolicy.copy_allowed !== false,
+    reason: typeof rawPolicy.reason === 'string' ? rawPolicy.reason.slice(0, 300) : ''
+  } : {mode: 'blocked', allow: [], deny: [], copy_allowed: false, reason: 'External links are blocked by your company policy.'};
+  function hostMatches(hostname, pattern) {
+    var host = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '');
+    var pat = String(pattern || '').trim().toLowerCase().replace(/\.+$/, '');
+    if (!host || !pat) return false;
+    if (pat.indexOf('*.') === 0) {
+      var suffix = pat.slice(1);
+      var bare = pat.slice(2);
+      return bare.length > 0 && host.slice(-suffix.length) === suffix && host !== bare;
+    }
+    return host === pat;
+  }
+  function isIpOrLocal(hostname) {
+    var clean = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '');
+    if (!clean || clean === 'localhost' || clean.slice(-10) === '.localhost') return true;
+    if (clean.charAt(0) === '[' || clean.indexOf(':') >= 0) return true;
+    return IPV4_LIKE.test(clean);
+  }
+  var MAX_DATA_DEPTH = 16, MAX_DATA_NODES = 50000, MAX_DATA_URLS = 5000;
+  function extractDataUrls(root) {
+    var urls = Object.create(null), count = 0, visited = 0;
+    var stack = [{value: root, depth: 0}];
+    while (stack.length > 0 && visited < MAX_DATA_NODES && count < MAX_DATA_URLS) {
+      var cur = stack.pop();
+      visited += 1;
+      var val = cur.value;
+      if (typeof val === 'string') {
+        if (val.indexOf('https://') === 0 && val.length <= LINK_LIMIT && !CONTROL_CHARS.test(val)) {
+          try {
+            var parsed = new URL(val);
+            if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !isIpOrLocal(parsed.hostname)) {
+              if (!urls[parsed.href]) { urls[parsed.href] = true; count += 1; }
+            }
+          } catch (e) {}
+        }
+        continue;
+      }
+      if (cur.depth >= MAX_DATA_DEPTH || !val || typeof val !== 'object') continue;
+      if (Array.isArray(val)) {
+        for (var i = 0; i < val.length; i++) stack.push({value: val[i], depth: cur.depth + 1});
+      } else {
+        var keys = Object.keys(val);
+        for (var k = 0; k < keys.length; k++) stack.push({value: val[keys[k]], depth: cur.depth + 1});
+      }
+    }
+    return urls;
+  }
+  var dataUrls = extractDataUrls(page.data);
+  function evaluateLink(value) {
+    if (typeof value !== 'string' || !value.trim()) {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'This link is empty or invalid.'};
+    }
+    if (value.length > LINK_LIMIT) {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'This link exceeds the ' + LINK_LIMIT + '-character limit.'};
+    }
+    if (CONTROL_CHARS.test(value)) {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'This link contains invalid control characters.'};
+    }
+    var url;
+    try { url = new URL(value); } catch (e) {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'This link is not a valid address.'};
+    }
+    if (url.protocol !== 'https:') {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'Only https:// links can be opened from dashboards.'};
+    }
+    if (url.username || url.password) {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'Links with embedded credentials are not allowed.'};
+    }
+    var hostname = url.hostname.trim().toLowerCase().replace(/\.+$/, '');
+    if (isIpOrLocal(hostname)) {
+      return {action: 'blocked', copyAllowed: false, href: null, reason: 'Links to local or IP-literal addresses are not allowed.'};
+    }
+    if (linkPolicy.mode === 'blocked') {
+      return {action: 'blocked', copyAllowed: false, href: url.href,
+        reason: linkPolicy.reason || 'Your company policy blocks external links from dashboards.'};
+    }
+    for (var d = 0; d < linkPolicy.deny.length; d++) {
+      if (hostMatches(hostname, linkPolicy.deny[d])) {
+        return {action: 'blocked', copyAllowed: false, href: url.href,
+          reason: 'Your company security policy blocks ' + hostname + '.'};
+      }
+    }
+    if (linkPolicy.mode === 'confirm') {
+      return {action: 'confirm', copyAllowed: !!linkPolicy.copy_allowed, href: url.href,
+        reason: 'This page asks to open this address in a new tab:'};
+    }
+    var trusted = false;
+    for (var a = 0; a < linkPolicy.allow.length; a++) {
+      if (hostMatches(hostname, linkPolicy.allow[a])) { trusted = true; break; }
+    }
+    if (linkPolicy.mode === 'allowlist' && !trusted) {
+      return {action: 'blocked', copyAllowed: !!linkPolicy.copy_allowed, href: url.href,
+        reason: hostname + " is not on your company's allowed network list."};
+    }
+    if (trusted && dataUrls[url.href]) {
+      return {action: 'open', copyAllowed: !!linkPolicy.copy_allowed, href: url.href, reason: ''};
+    }
+    return {action: 'confirm', copyAllowed: !!linkPolicy.copy_allowed, href: url.href,
+      reason: 'This page asks to open this address in a new tab:'};
+  }
+  function activationState() {
+    if (!navigator.userActivation || typeof navigator.userActivation.isActive !== 'boolean') return null;
+    return navigator.userActivation.isActive;
+  }
+  var linkBanner = null;
+  function clearLinkBanner() {
+    if (linkBanner) { linkBanner.remove(); linkBanner = null; }
+  }
+  function showLinkBanner(kind, href, reason, copyAllowed) {
+    if (linkBanner) return;
+    var box = document.createElement('div');
+    box.className = 'published-link-banner';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', kind === 'blocked' ? 'Blocked dashboard link' : 'Open a link from this page');
+    var p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = reason;
+    box.appendChild(p);
+    if (href) {
+      var code = document.createElement('code');
+      code.className = 'published-link-code';
+      code.textContent = href;
+      box.appendChild(code);
+    }
+    var actions = document.createElement('div');
+    actions.className = 'published-link-actions';
+    if ((kind === 'popup-blocked' || kind === 'confirm') && href) {
+      var open = document.createElement('a');
+      open.className = 'published-print';
+      open.href = href;
+      open.target = '_blank';
+      open.rel = 'noopener noreferrer';
+      open.textContent = 'Open in new tab';
+      open.addEventListener('click', clearLinkBanner);
+      actions.appendChild(open);
+    }
+    if (copyAllowed && href) {
+      var copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'published-print';
+      copy.textContent = 'Copy link';
+      copy.addEventListener('click', function () {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) { copy.textContent = 'Copy failed'; return; }
+        navigator.clipboard.writeText(href).then(function () {
+          copy.textContent = 'Copied';
+        }).catch(function () {
+          copy.textContent = 'Copy failed';
+        });
+      });
+      actions.appendChild(copy);
+    }
+    var dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.className = 'published-print';
+    dismiss.textContent = 'Dismiss';
+    dismiss.addEventListener('click', clearLinkBanner);
+    actions.appendChild(dismiss);
+    box.appendChild(actions);
+    host.parentNode.insertBefore(box, host.nextSibling);
+    linkBanner = box;
+  }
   function close(message) {
     if (closed) return;
     closed = true;
+    clearLinkBanner();
     frame.remove();
     status.textContent = message;
   }
@@ -423,11 +605,48 @@
     if (data.type === 'page-ready' && !sent) {
       sent = true;
       status.textContent = '';
-      frame.contentWindow.postMessage({type: 'page-init', module: page.module, data: page.data, tokens: tokens, scheme: dark ? 'dark' : 'light'}, '*');
+      frame.contentWindow.postMessage({type: 'page-init', module: page.module, data: page.data, tokens: tokens, scheme: dark ? 'dark' : 'light', copyAllowed: linkPolicy.copy_allowed}, '*');
     } else if (data.type === 'page-height' && isFinite(data.height)) {
       frame.style.height = Math.min(2400, Math.max(160, Math.ceil(data.height))) + 'px';
     } else if (data.type === 'page-failed' && typeof data.message === 'string') {
       status.textContent = 'The page stopped with an error: ' + data.message.slice(0, 300);
+    } else if (data.type === 'page-open') {
+      var active = activationState();
+      if (active === false || document.activeElement !== frame) return;
+      var decision = evaluateLink(data.href);
+      if (decision.action === 'open' && decision.href) {
+        if (active === true) {
+          var opened = window.open(decision.href, '_blank', 'noopener,noreferrer');
+          if (opened) { clearLinkBanner(); return; }
+          showLinkBanner('popup-blocked', decision.href, 'Your browser blocked opening this link in a new tab.', decision.copyAllowed);
+          return;
+        }
+        showLinkBanner('confirm', decision.href, 'This page asks to open this address in a new tab:', decision.copyAllowed);
+      } else if (decision.action === 'confirm' && decision.href) {
+        showLinkBanner('confirm', decision.href, decision.reason, decision.copyAllowed);
+      } else {
+        showLinkBanner('blocked', decision.href, decision.reason, decision.copyAllowed);
+      }
+    } else if (data.type === 'page-copy') {
+      if (activationState() !== true || document.activeElement !== frame) return;
+      var copyDecision = evaluateLink(data.href);
+      if (copyDecision.href && copyDecision.copyAllowed) {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          showLinkBanner('blocked', copyDecision.href, 'Clipboard access is unavailable. Copy this link manually:', true);
+          return;
+        }
+        navigator.clipboard.writeText(copyDecision.href).then(function () {
+          frame.contentWindow.postMessage({type: 'page-copy-result', href: copyDecision.href, ok: true}, '*');
+          clearLinkBanner();
+          status.textContent = 'Link copied.';
+          window.setTimeout(function () { if (status.textContent === 'Link copied.') status.textContent = ''; }, 1500);
+        }).catch(function () {
+          frame.contentWindow.postMessage({type: 'page-copy-result', href: copyDecision.href, ok: false}, '*');
+          showLinkBanner('blocked', copyDecision.href, 'Could not copy automatically. Copy this link manually:', true);
+        });
+      } else {
+        showLinkBanner('blocked', copyDecision.href, copyDecision.reason, false);
+      }
     } else if (data.type === 'page-left') {
       close('This page tried to open another address, so it was closed.');
     }
