@@ -19,9 +19,17 @@ async function reviewAndConfirm(page: BrowserPage, scope: BrowserPage | ReturnTy
 const groupsShell = (page: BrowserPage) => groupsShellOf(page, page => previewRoute(page));
 
 test('Groups edits members, network, and model policy through one native form',async({page})=>{
+  await page.addInitScript(()=>{(window as any).groupsFields={model_choices:[
+    {key:'fast',label:'Fast model'},
+    {key:'careful',label:'Careful model'},
+    {key:'old',label:'Old model · old/model',unavailable:'removed'},
+  ]};});
   await groupsShell(page);
   await page.locator('.group-item').filter({hasText:'Engineering'}).click();
   const card=page.locator('#group-group-1');
+  const oldRow=card.locator('label.check.unavailable').filter({hasText:'Old model'});
+  await expect(oldRow.locator(':scope > *')).toHaveCount(2);
+  await expect(oldRow.locator(':scope > span > small')).toHaveText('removed');
   await card.getByLabel('Group name').fill('Product Engineering');
   await card.getByLabel(/Alice Admin/).uncheck();
   await card.getByLabel(/Bob Builder/).check();

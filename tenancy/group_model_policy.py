@@ -128,7 +128,7 @@ def describe_group_model_keys(organization, keys):
         record = by_id.get(key)
         if record is not None:
             head = newest.get(record.label)
-            if record.removed:
+            if record.removed or (head is not None and head.removed):
                 reason = "removed"
             elif head is not None and head.pk != record.pk:
                 reason = "earlier revision"
