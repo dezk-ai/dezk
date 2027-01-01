@@ -1,6 +1,8 @@
 """ADR 0184 application guards and guest helper; not microVM qualification."""
+import base64
 import hashlib
 import io
+import json
 from pathlib import Path
 import socket
 import tempfile
@@ -11,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 import zipfile
 
-from guest.workspace_files import CHUNK_LIMIT, FileError, encode, serve_connection, store_results
+from guest.workspace_files import CHUNK_LIMIT, FileError, LOCAL_OPERATIONS, encode, serve_connection, store_results
 from .firecracker import Owner, ProviderDenied
 from .workspace_file_contract import FileTarget
 from .workspace_files import SocketFileChannel, WorkspaceFiles, file_record
@@ -52,6 +54,24 @@ class Authority:
 
     def current(self, owner):
         return self.target
+
+
+def _stored_results_from(root, data):
+    """What the local socket gives for shown.xlsx: the changed file, None for no change, or b'' for a refusal."""
+    agent, guest = socket.socketpair()
+    thread = threading.Thread(target=serve_connection, args=(guest, root), kwargs={'operations': LOCAL_OPERATIONS})
+    thread.start()
+    with agent, agent.makefile('rb') as reader:
+        def call(op, **values):
+            agent.sendall(encode({'v': 1, 'id': uuid4().hex, 'op': op, **values}))
+            return json.loads(reader.readline()).get('result')
+        made = call('results', path='shown.xlsx', sha256=hashlib.sha256(data).hexdigest())
+        received = b'' if made is None or made['size'] else None
+        while made and len(received or b'') < made['size']:
+            received += base64.b64decode(call('chunk', handle=made['handle'], offset=len(received), limit=CHUNK_LIMIT)['data'])
+        agent.shutdown(socket.SHUT_RDWR)
+    thread.join(6)
+    return received
 
 
 class FileSpikeTests(TestCase):
@@ -106,8 +126,16 @@ class FileSpikeTests(TestCase):
             convert.reset_mock()
             self.assertIsNone(store_results(book('worksheets/sheet1.xml', '<c r="A1"><f>1+1</f><v>2</v></c>')))
             convert.assert_not_called()
-            with self.assertRaises(FileError):
-                store_results(b'PK\x03\x04 not a package')
+            whole = book('worksheets/sheet1.xml', '<c r="A1"><f>1+1</f><v>2</v></c>')
+            source = book('worksheets/other.xml', source, b'picture' * CHUNK_LIMIT)
+            with patch('guest.workspace_files.zipfile.ZipFile', side_effect=EOFError), self.assertRaises(FileError):
+                store_results(source)
+            # The agent asks on the local socket and reads the changed file in parts; a whole file has no handle.
+            for data, filled in ((source, store_results(source)), (whole, None), (b'PK\x03\x04 not a package', b'')):
+                (self.root / 'shown.xlsx').write_bytes(data)
+                sent = _stored_results_from(self.root, data)
+                self.assertEqual(sent, filled)
+            (self.root / 'shown.xlsx').unlink()
 
     def test_round_trip_listing_writes_no_record_and_each_read_records_its_delivery(self):
         self.check_stored_results()

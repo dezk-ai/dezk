@@ -31,7 +31,6 @@ import time
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 import zipfile
-import zlib
 
 VERSION = 1
 PORT = 5261
@@ -298,7 +297,7 @@ def _with_result(cell, results):
         return cell[0]
     kept = b''.join(b' %s="%s"' % pair for pair in _ATTRIBUTE.findall(cell[1]) if pair[0] != b't')
     kind = b'' if result[0] == 'n' else b' t="%s"' % result[0].encode()
-    value = b'<v>' + escape(result[1]).encode() + b'</v>'
+    value = b'<v>' + escape(result[1], {'\r': '&#13;'}).encode() + b'</v>'
     body = _FORMULA.sub(lambda formula: formula[0] + value, _VALUE.sub(b'', cell[2]), count=1)
     return b'<c' + kept + kind + b'>' + body + b'</c>'
 
@@ -334,7 +333,10 @@ def store_results(data):
                 for item in book.infolist():
                     target.writestr(item, changed[item.filename] if item.filename in changed else book.read(item))
             return made.getvalue()
-    except (zipfile.BadZipFile, zlib.error, ElementTree.ParseError, KeyError, NotImplementedError, RuntimeError, UnicodeError):
+    except FileError:
+        raise
+    except Exception:
+        # A damaged package fails in many ways (zipfile, zlib, lzma, XML). None of them may end the local service.
         raise FileError('unavailable') from None
 
 
