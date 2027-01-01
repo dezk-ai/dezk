@@ -210,7 +210,9 @@ class RuntimeAdmissionTests(TestCase):
                 self.finish()
             self.assertEqual(len(self.admitted), 2)
             backend.fail_start = True
-            with self.assertRaises(RuntimeError):
+            # A failed first start keeps its place while its computer is not confirmed stopped.
+            with patch.object(backend, 'fence', side_effect=RuntimeError('unconfirmed')), \
+                    self.assertRaises(RuntimeError), self.assertLogs('demo_boot', level='WARNING'):
                 self.admitted[0].first_boot()
             backend.fail_start = False
             with self.assertRaises(StartupCapacityUnavailable):

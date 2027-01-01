@@ -2506,7 +2506,8 @@ class ChatHost:
                     if deadline <= time.monotonic():
                         raise ProviderDenied(self.wake_refusal('expired'))
                     # Initial generation has no running desktop to retire.
-                    self.computer.boot(self.owner, uuid4(), 0, boot_mode='automated')
+                    from demo_boot import boot_first
+                    boot_first(self.computer, self.owner, 0, boot_mode='automated')
                 elif getattr(self, 'room_turn', False):
                     # A room turn's fresh computer runs no desktop. Fence its first
                     # generation unstarted, so the turn's own preparation is the only boot.
