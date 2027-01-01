@@ -298,18 +298,32 @@ class SessionMembership(models.Model):
     Kept by ``tenancy.session_store`` on every session save and delete, so
     deactivation finds a membership's sessions without decoding every
     session in the deployment. An index only: the sweep re-checks each
-    session's own data before ending it.
+    session's own data before ending it. ``public_id`` is safe to expose to
+    clients; ``session_key`` stays internal.
     """
     session_key = models.CharField(max_length=40, primary_key=True)
+    public_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     membership = models.CharField(max_length=64, db_index=True)
     user = models.CharField(max_length=64, blank=True)
     # The session's own ``auth_seen`` stamp, copied on each save (ADR 0178
     # step 0). It changes only when the session is saved; no history is kept.
     last_seen = models.FloatField(null=True)
+    auth_method = models.CharField(max_length=32, blank=True, default='')
+    sign_in_ip = models.CharField(max_length=45, blank=True, default='')
+    last_ip = models.CharField(max_length=45, blank=True, default='')
+    sign_in_country = models.CharField(max_length=2, blank=True, default='')
+    last_country = models.CharField(max_length=2, blank=True, default='')
+    ip_changed_at = models.DateTimeField(null=True, blank=True)
+    client_label = models.CharField(max_length=80, blank=True, default='')
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         app_label = "tenancy"
-        indexes = [models.Index(fields=['membership', 'last_seen'], name='session_membership_seen')]
+        indexes = [
+            models.Index(fields=['membership', 'last_seen'], name='session_membership_seen'),
+            models.Index(fields=['last_ip'], name='session_membership_last_ip'),
+        ]
 
 
 class PasswordRecoveryThrottle(models.Model):
@@ -336,6 +350,7 @@ class SessionLimitPolicy(models.Model):
     revision = models.PositiveIntegerField()
     idle_seconds = models.PositiveIntegerField(null=True, blank=True)
     absolute_seconds = models.PositiveIntegerField(null=True, blank=True)
+    max_concurrent_sessions = models.PositiveSmallIntegerField(null=True, blank=True)
     created_by = models.ForeignKey(Membership, on_delete=models.PROTECT, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 

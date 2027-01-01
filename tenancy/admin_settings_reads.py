@@ -231,8 +231,9 @@ def _sign_in_sessions(organization):
     from .session_limits import view
     limits = view(organization.pk)
     return {'idle_seconds': limits['idle_seconds'], 'absolute_seconds': limits['absolute_seconds'],
+            'max_concurrent_sessions': limits['max_concurrent_sessions'],
             'company_chose': limits['revision'] is not None, 'idle_choices': limits['idle_choices'],
-            'absolute_choices': limits['absolute_choices'],
+            'absolute_choices': limits['absolute_choices'], 'concurrent_choices': limits['concurrent_choices'],
             'changed_on': 'Admin > Security > Sign-in and people > Sign-in sessions, by a security administrator'}
 
 

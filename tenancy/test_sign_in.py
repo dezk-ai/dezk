@@ -195,6 +195,34 @@ class SessionLimitTests(SignInTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(request.session.get('ext_flow'), {'state': 'keep-me'})
             self.assertNotIn('secret_data', request.session)
+        # Concurrent session limit saves in SessionLimitPolicy and evicts the oldest session on sign-in.
+        from django.contrib.sessions.models import Session
+        concurrent_bad = browser.post(
+            api,
+            json.dumps({'idle_seconds': 1800, 'absolute_seconds': 43200,
+                        'max_concurrent_sessions': 4, 'expected_revision': revision + 1}),
+            content_type='application/json',
+        )
+        self.assertEqual(concurrent_bad.status_code, 409)
+        with self.captureOnCommitCallbacks(execute=True):
+            concurrent_ok = browser.post(
+                api,
+                json.dumps({'idle_seconds': 1800, 'absolute_seconds': 43200,
+                            'max_concurrent_sessions': 1, 'expected_revision': revision + 1}),
+                content_type='application/json',
+            )
+        self.assertEqual(concurrent_ok.status_code, 200)
+        self.assertEqual(concurrent_ok.json()['max_concurrent_sessions'], 1)
+        self.assertEqual(concurrent_ok.json()['concurrent_choices'], [None, 1, 2, 3, 5, 10])
+        first_worker = self.client_class()
+        self.assertEqual(first_worker.post(reverse('login'), {'username': 'worker', 'password': PASSWORD}).status_code, 302)
+        first_key = first_worker.session.session_key
+        self.assertTrue(Session.objects.filter(session_key=first_key).exists())
+        second_worker = self.client_class()
+        with patch('tenancy.sign_in.extension_marks', return_value=None):
+            self.assertEqual(second_worker.post(reverse('login'), {'username': 'worker', 'password': PASSWORD}).status_code, 302)
+        self.assertFalse(Session.objects.filter(session_key=first_key).exists())
+        self.assertTrue(Session.objects.filter(session_key=second_worker.session.session_key).exists())
         del admin
 
     def test_a_wrong_password_or_another_user_never_refreshes_the_session(self):
