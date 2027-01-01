@@ -69,12 +69,16 @@ class RefreshFirstLock:
         self.acquire()
         self._depth = depth
 
-    def acquire(self, *, first=False):
+    def acquire(self, blocking=True, timeout=-1, *, first=False):
+        """As `threading.RLock.acquire`: False when the lock did not become free in time."""
+        limit = (None if timeout < 0 else timeout) if blocking else 0
         with self._free:
             if not self._is_owned():
                 self._refreshing += first
                 try:
-                    self._free.wait_for(lambda: self._owner is None and (first or not self._refreshing))
+                    if not self._free.wait_for(
+                            lambda: self._owner is None and (first or not self._refreshing), limit):
+                        return False
                 finally:
                     self._refreshing -= first
                 self._owner = threading.get_ident()
