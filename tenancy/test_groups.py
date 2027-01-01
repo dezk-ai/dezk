@@ -320,6 +320,14 @@ class GroupSettingsTests(TestCase):
             'model_revision': str(policy.revision), 'allowed_models': [self.spark, self.qwen], 'default_model': self.spark})
         self.assertEqual(added.status_code, 302)
         self.assertEqual(sorted(group.model_policies.latest('revision').allowed_models), sorted([self.spark, self.qwen]))
+        # Removing an allowed model by appending a tombstone revision reports 'removed', not 'earlier revision'.
+        from django.db import transaction
+        from .model_endpoints import remove_model_endpoint
+        self.spark_endpoint.refresh_from_db()
+        with transaction.atomic():
+            remove_model_endpoint(self.admin, self.spark_endpoint)
+        removed_snap = group_snapshot(self.admin)
+        self.assertEqual({c['key']: c.get('unavailable') for c in removed_snap['model_choices']}[self.spark], 'removed')
         # Adding an uncarried cross-tenant or unknown model key is still refused.
         other_admin = cutover_roles(Membership.objects.create(
             organization=self.foreign.organization, role=Membership.Role.COMPANY_ADMIN,
