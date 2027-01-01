@@ -146,11 +146,6 @@ class FixturePolicyRecords:
         self.turns.setdefault(request, dict(tenant=tenant, event=event, budget=budget, expires_at=expires_at,
                                             recorded_at=recorded_at, closed=None))
 
-    def turn_extend(self, request, expires_at):
-        row = self.turns.get(request)
-        if row is not None and row['closed'] is None and row['expires_at'] < expires_at:
-            self.turns[request] = {**row, 'expires_at': expires_at}
-
     def turn_close(self, request, closed):
         row = self.turns.get(request)
         if row is not None and row['closed'] is None:

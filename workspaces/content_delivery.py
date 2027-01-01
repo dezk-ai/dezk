@@ -31,10 +31,7 @@ RECORD_OPERATIONS = frozenset({'conversation.agent-record', 'conversation.alignm
                                'conversation.bot-alert', 'agent.message', 'agent.job',
                                'agent.jobs', 'agent.goal'})
 TURN_WRITE_BUDGET = 4096
-TURN_CLOSE_MARGIN = 300  # Seconds after the grant expires before maintenance closes an open turn.
-# A write under a later grant moves the turn's deadline once it is this many seconds later, so a
-# long turn is not closed while it still writes, and most writes add no query.
-TURN_EXTEND_STEP = 60
+TURN_CLOSE_MARGIN = 300  # Seconds after the run's deadline before maintenance closes an open turn.
 TURN_CACHE_LIMIT = 4096
 POLICY_CONTEXT_FIELDS = {
     'ceiling', 'required_capability', 'restriction_revision',
@@ -433,64 +430,37 @@ class ContentDeliveryBroker:
                 'round': round_number, 'position': str(position), 'digest': digest,
                 'result_digest': result_digest, 'budget': TURN_WRITE_BUDGET, 'closed': closed}
 
-    @_tenant_scoped
-    def keep_open(self, grant):
-        """A round read moves an open turn's deadline as a write does.
-
-        A delegated child's rounds write nothing to the content service, so a turn that delegated work for
-        longer than the close margin was closed while it ran. A turn with no reservation yet stays without one.
-        """
-        identifier(grant['run'])
-        identifier(grant['message'])
-        self._turn(grant, reserve=False)
-
-    def _turn(self, grant, *, reserve=True):
+    def _turn(self, grant):
         """The turn's one reservation: made before its first write, then reused (ADR 0275 section 1).
 
         Returns the reservation request, its event, and whether the turn's finish is already stored.
         A write to a closed turn must match an entry that the turn already has.
-        With ``reserve`` false, a turn with no reservation returns None and gets none.
+        It stays open until the run's own deadline, which no renewal moves. A long model call and the rounds of
+        a delegated child write nothing here, so the time of the last write does not show that a turn ended.
         """
         request = turn_request(grant)
-        deadline = float(grant['expires_at']) + TURN_CLOSE_MARGIN
         with self._turns_lock:
-            cached = self._turns.get(request)
-        if cached is not None:
-            event, stored = cached
-            if deadline >= stored + TURN_EXTEND_STEP:
-                self._extend(request, event, deadline)
+            event = self._turns.get(request)
+        if event is not None:
             return request, event, False
         # ADR 0276: a read takes a read transaction, not the write lock.
         row = self.turns.records.turn_row(request)
         if row is not None and row[4] is not None:
             return request, row[1], True
-        if row is not None and deadline >= float(row[3]) + TURN_EXTEND_STEP:
-            self._extend(request, row[1], deadline)
-            return request, row[1], False
-        if row is None and not reserve:
-            return None
         if row is None:
             event = self._reserve(turn_reservation(self.records, {
                 'request': request, 'owner': grant['owner'], 'run': grant['run'], 'generation': grant['generation'],
                 'message': grant['message'], 'budget': TURN_WRITE_BUDGET}))
             with self.turns.transaction():
                 self.turns.records.turn_insert(request, grant['owner']['tenant'], event, TURN_WRITE_BUDGET,
-                                                      deadline, self.wall())
-            stored = deadline
+                                                      float(grant['run_deadline']) + TURN_CLOSE_MARGIN, self.wall())
         else:
-            event, stored = row[1], float(row[3])
+            event = row[1]
         with self._turns_lock:
-            self._turns[request] = (event, stored)
+            self._turns[request] = event
             while len(self._turns) > TURN_CACHE_LIMIT:
                 self._turns.popitem(last=False)
         return request, event, False
-
-    def _extend(self, request, event, deadline):
-        """Move an open turn's deadline to its newest grant's; a turn maintenance already closed stays so."""
-        with self.turns.transaction():
-            self.turns.records.turn_extend(request, deadline)
-        with self._turns_lock:
-            self._turns[request] = (event, deadline)
 
     def _denied(self, ledger, pending):
         try:
