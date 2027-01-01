@@ -30,6 +30,12 @@ export function mountChatPanels(ctx: ChatContext) {
     void answered(owner, attempt);
     return result;
   };
+  const stopJob = async (owner: string, id: string) => {
+    if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
+    const attempt = state.machine.epoch;
+    await ctx.transport.request('job_stop', {conversation: owner, job: id});
+    if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
+  };
 
   const view = mount(page.history, {
     actions: {
@@ -53,6 +59,7 @@ export function mountChatPanels(ctx: ChatContext) {
         return result;
       },
       answerQuestion,
+      stopJob,
       // ADR 0052 amendment 2026-10-08: a bot's proposed instructions, read and decided by its owner.
       proposal: (id: string) => ctx.transport.request<Proposal>('bot_proposal', {proposal: id}),
       decideProposal: async (id: string, decision: 'approve' | 'decline') => {
@@ -189,12 +196,7 @@ export function mountChatPanels(ctx: ChatContext) {
   // view, and then every few seconds while the member can see it.
   const jobsRoot = page.jobs || null;
   const jobsView = jobsRoot && mountJobs(jobsRoot, {
-    stop: async (owner, id) => {
-      if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
-      const attempt = state.machine.epoch;
-      await ctx.transport.request('job_stop', {conversation: owner, job: id});
-      if (isEpochActive(state.machine, attempt)) await refreshJobs(attempt);
-    },
+    stop: stopJob,
     // ADR 0316 section 8: the member starts, resumes or clears the agent's goal.
     decide: async (owner, id, decision) => {
       if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');
@@ -243,7 +245,7 @@ export function mountChatPanels(ctx: ChatContext) {
     publishGoal(owner, jobsShown.goal);
     setRecapFacts(owner, {jobs: jobsShown.items, goal: jobsShown.goal});
     publishJobQuestions(owner, jobsShown.items.flatMap(job => unended(job) && !job.stopping && job.question && job.waits_until
-      ? [{question: job.question, until: job.waits_until, task: jobLabel(job)}] : []));
+      ? [{job: job.id, question: job.question, until: job.waits_until, task: jobLabel(job)}] : []));
     // The chat shows the question also when the section is hidden, so a job that has just asked is read again until it waits.
     const asks = jobsShown.items.some(job => job.asks);
     const jobsShownEl = () => Boolean(jobsRoot && !jobsRoot.hidden && jobsRoot.style.display !== 'none');
