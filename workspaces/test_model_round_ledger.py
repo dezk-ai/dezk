@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from uuid import uuid4
 
+from psycopg.errors import ForeignKeyViolation
 from testing.postgresql_test_support import POSTGRESQL
 from .firecracker import ProviderDenied
 from testing.model_ledger_test_support import CurrentLedgerSchema, LedgerTables, ModelLedgerPostgreSQLFixture
@@ -274,13 +275,10 @@ class ModelRoundLedgerTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, T
         self.ledger.attempt_round(self.grant, request2)
         self.assertEqual(self.ledger_db.execute('SELECT count(*) FROM round_declarations').fetchone()[0], 1)
         # Deleting a referenced declaration set fails at the foreign key (after disabling delete-phase trigger).
-        with self.assertRaises(Exception):
+        with self.assertRaises(ForeignKeyViolation):
             with self.operator.transaction():
                 self.operator.execute('ALTER TABLE model_ledger.round_declarations DISABLE TRIGGER require_delete_phase')
-                try:
-                    self.operator.execute('DELETE FROM model_ledger.round_declarations')
-                finally:
-                    self.operator.execute('ALTER TABLE model_ledger.round_declarations ENABLE TRIGGER require_delete_phase')
+                self.operator.execute('DELETE FROM model_ledger.round_declarations')
         # Tampering the stored declaration text fails closed on replay and finish_round.
         self.operator.execute("UPDATE model_ledger.round_declarations SET declarations='[]'")
         with self.assertRaisesRegex(ProviderDenied, 'Durable model declarations unavailable'):

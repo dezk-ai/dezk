@@ -221,6 +221,30 @@ CREATE TABLE "round_declarations" ("declarations_digest" text NOT NULL, "declara
 --
 -- Raw SQL operation
 --
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE (declarations IS NULL) <> (declarations_digest IS NULL)
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds has inconsistent declarations and declarations_digest';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE declarations IS NOT NULL
+          AND encode(sha256(convert_to(declarations, 'UTF8')), 'hex') <> declarations_digest
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds declarations text does not match declarations_digest';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE declarations IS NOT NULL
+        GROUP BY store, declarations_digest
+        HAVING COUNT(DISTINCT declarations) > 1
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds has conflicting declarations for one (store, declarations_digest)';
+    END IF;
+END $$;
 INSERT INTO model_ledger.round_declarations (store, declarations_digest, declarations)
 SELECT DISTINCT store, declarations_digest, declarations
 FROM model_ledger.rounds

@@ -19,7 +19,31 @@ class Migration(migrations.Migration):
         ),
         VendorSQL(
             sql={
-                'postgresql': '''INSERT INTO model_ledger.round_declarations (store, declarations_digest, declarations)
+                'postgresql': '''DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE (declarations IS NULL) <> (declarations_digest IS NULL)
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds has inconsistent declarations and declarations_digest';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE declarations IS NOT NULL
+          AND encode(sha256(convert_to(declarations, 'UTF8')), 'hex') <> declarations_digest
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds declarations text does not match declarations_digest';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM model_ledger.rounds
+        WHERE declarations IS NOT NULL
+        GROUP BY store, declarations_digest
+        HAVING COUNT(DISTINCT declarations) > 1
+    ) THEN
+        RAISE EXCEPTION 'model_ledger.rounds has conflicting declarations for one (store, declarations_digest)';
+    END IF;
+END $$;
+INSERT INTO model_ledger.round_declarations (store, declarations_digest, declarations)
 SELECT DISTINCT store, declarations_digest, declarations
 FROM model_ledger.rounds
 WHERE declarations IS NOT NULL AND declarations_digest IS NOT NULL
@@ -37,6 +61,10 @@ CREATE TRIGGER require_delete_phase
             reverse_sql={
                 'postgresql': '''DROP TRIGGER require_delete_phase ON model_ledger.round_declarations;
 ALTER TABLE model_ledger.rounds DROP CONSTRAINT model_ledg_rounds_decl_fk;
+UPDATE model_ledger.rounds r
+SET declarations = d.declarations
+FROM model_ledger.round_declarations d
+WHERE d.store = r.store AND d.declarations_digest = r.declarations_digest;
 ''',
             },
         ),
