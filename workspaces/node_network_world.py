@@ -1,4 +1,5 @@
 """One world-owned network refresh loop; runtime calls never read Django."""
+from contextlib import contextmanager
 from copy import deepcopy
 import logging
 import threading
@@ -11,6 +12,7 @@ from .node_authority import checked_hostname_policy, _reuse_node_document
 
 
 FAILING_WARN_SECONDS = 10
+SLOW_REFRESH_SECONDS = 3
 
 
 def _refusal(exc):
@@ -40,6 +42,68 @@ class NodeDocumentPolicySource:
         raise ProviderDenied('The node document gives the hostname policy of a node world generation.')
 
 
+class RefreshFirstLock:
+    """The re-entrant lock of a node world. A waiting document refresh takes it before every other waiter.
+
+    The stop of a computer can hold the lock for seconds on a busy server. With several stops in a row, a new
+    node document waited until the applied one had expired, and every running turn of the node ended."""
+
+    def __init__(self):
+        self._free = threading.Condition()
+        self._owner, self._depth, self._refreshing = None, 0, 0
+
+    # threading.Condition asks these of its lock; a wait releases every level of a nested hold.
+    def _is_owned(self):
+        return self._owner == threading.get_ident()
+
+    def locked(self):
+        return self._owner is not None
+
+    def _release_save(self):
+        with self._free:
+            depth, self._depth = self._depth, 1
+            self.release()
+        return depth
+
+    def _acquire_restore(self, depth):
+        self.acquire()
+        self._depth = depth
+
+    def acquire(self, *, first=False):
+        with self._free:
+            if not self._is_owned():
+                self._refreshing += first
+                try:
+                    self._free.wait_for(lambda: self._owner is None and (first or not self._refreshing))
+                finally:
+                    self._refreshing -= first
+                self._owner = threading.get_ident()
+            self._depth += 1
+        return True
+
+    def release(self):
+        with self._free:
+            if not self._is_owned():
+                raise RuntimeError('World lock is not held by this thread.')
+            self._depth -= 1
+            if not self._depth:
+                self._owner = None
+                self._free.notify_all()
+
+    __enter__ = acquire
+
+    def __exit__(self, *_exc):
+        self.release()
+
+    @contextmanager
+    def first(self):
+        self.acquire(first=True)
+        try:
+            yield
+        finally:
+            self.release()
+
+
 class NodeNetworkWorld:
     """The world's network owner. ADR 0107: it holds one journal, enforcer, and
     publication source per assigned company, and every call selects them by
@@ -53,7 +117,7 @@ class NodeNetworkWorld:
         self.launch_tenant = node.binding.tenant
         self.tenants = {self.launch_tenant: (node, NodeHostnameNetwork(node, lifecycle), source)}
         self.interval = interval
-        self.lock = threading.RLock()
+        self.lock = RefreshFirstLock()
         self._starting = 0
         self._starts_done = threading.Condition(self.lock)
         self.refresh_lock = threading.Lock()
@@ -62,6 +126,8 @@ class NodeNetworkWorld:
         self.states = {}
         # The applied document each tracked generation last renewed under.
         self.renewed = {}
+        # The bytes of each company's last installed document.
+        self.installed = {}
         self.offline = set()
         self.ready = False
         self.stop_event = threading.Event()
@@ -156,38 +222,27 @@ class NodeNetworkWorld:
         node, network, source = self._entry(tenant)
         # No lock across authenticated fetch: generation fencing cannot wait on the publisher.
         try:
+            started = time.perf_counter()
             raw = source.current(node.binding)
-            with self.lock:
+            if self._unchanged(tenant, node, network, raw):
+                return
+            fetched = time.perf_counter()
+            with self.lock.first():
+                entered = time.perf_counter()
                 node.install(raw, network)
                 applied = node.applied()
-                for key, state in list(self.states.items()):
-                    if key in self.offline or state['owner']['tenant'] != tenant:
-                        continue
-                    # The renewal deadline comes from the applied document,
-                    # so under the same unexpired document a renewal rewrites the
-                    # same window expiry. The publisher replaces the document at
-                    # half its lifetime; an expired one renews, fails and fences.
-                    if self.renewed.get(key) == applied and network.clock() * 1000 < applied.expires_at_ms:
-                        continue
-                    self.renewed.pop(key, None)
-                    try:
-                        network.renew(state)
-                        self.renewed[key] = applied
-                    except Exception:
-                        # A generation whose renewal fails (a denial, or a
-                        # kernel command failing because the guest just died:
-                        # CalledProcessError, 2026-09-19) is fenced and dropped;
-                        # the other generations still renew this cycle.
-                        try:
-                            network.fence(state)
-                        except Exception:
-                            logging.getLogger(__name__).warning(
-                                'Node network fence unconfirmed: generation=%s', state.get('generation'))
-                        self.states.pop(key, None)
+                self.installed[tenant] = raw
                 if tenant == self.launch_tenant:
                     self.ready = True
+            installed = time.perf_counter()
+            self._renew(tenant, applied, network)
+            ended = time.perf_counter()
+            if ended - started >= SLOW_REFRESH_SECONDS:
+                logging.getLogger(__name__).warning(
+                    'Node network refresh slow: fetch=%.1f lock=%.1f install=%.1f renew=%.1f', fetched - started,
+                    entered - fetched, installed - entered, ended - installed)
         except Exception:
-            with self.lock:
+            with self.lock.first():
                 # A fetch that fails while the applied document stands is
                 # ridden out: every binding and kernel timeout already ends
                 # with that document (renewal deadlines are bounded by its
@@ -208,6 +263,57 @@ class NodeNetworkWorld:
                     node.invalidate()
                     self._close_states(tenant)
             raise
+
+    def _pending(self, tenant, applied, network):
+        """The running generations of a company that have not renewed under the applied document, the one with
+        the earliest end first. The publisher replaces a document before it expires; an expired one renews,
+        fails and fences."""
+        ends = {key: self.renewed.get(key) for key, state in list(self.states.items())
+                if key not in self.offline and state['owner']['tenant'] == tenant}
+        return sorted((key for key, last in ends.items()
+                       if last != applied or network.clock() * 1000 >= applied.expires_at_ms),
+                      key=lambda key: 0 if ends[key] is None else ends[key].expires_at_ms)
+
+    def _unchanged(self, tenant, node, network, raw):
+        """True when the fetched document is the applied one and every generation has renewed under it, so
+        this refresh needs no lock. A lapsed or restricted document has no applied value."""
+        if self.installed.get(tenant) != raw:
+            return False
+        try:
+            return not self._pending(tenant, node.applied(), network)
+        except ProviderDenied:
+            return False
+
+    def _renew(self, tenant, applied, network):
+        """Renew each generation under the applied document. The lock is free between two of them. After one
+        interval the next refresh fetches first and then continues here, so a newer document never waits for
+        all of them."""
+        until = time.perf_counter() + self.interval
+        for key in self._pending(tenant, applied, network):
+            if self.stop_event.is_set():
+                return
+            with self.lock.first():
+                state = self.states.get(key)
+                if state is None or key in self.offline:
+                    continue  # stopped since the list was made
+                try:
+                    network.renew(state)
+                    self.renewed[key] = applied
+                except Exception:
+                    # A generation whose renewal fails (a denial, or a
+                    # kernel command failing because the guest just died:
+                    # CalledProcessError, 2026-09-19) is fenced and dropped;
+                    # the other generations still renew this cycle.
+                    try:
+                        network.fence(state)
+                    except Exception:
+                        logging.getLogger(__name__).warning(
+                            'Node network fence unconfirmed: generation=%s', state.get('generation'))
+                    self.states.pop(key, None)
+                    self.renewed.pop(key, None)
+            if time.perf_counter() >= until:
+                self.wake.request()
+                return
 
     def run(self):
         if self.thread is not None:

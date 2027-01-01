@@ -155,15 +155,19 @@ class NodeDispatchService:
         source = self._source(claim)
         session, applied = source['session'], source['applied']
         now = self._now()
+        ends = {'grant': grant['expires_at'], 'run deadline': grant['run_deadline'],
+                'login': session['expires_at_ms'] / 1000, 'document': applied['expires_at_ms'] / 1000}
         if (session['session_epoch'] != grant['session_epoch']
                 or not set(grant['ceiling']) <= set(source['policy']['operations']).intersection(self.ceiling)
                 or grant['node_revision'] > applied['revision']
                 or grant['node_binding'] != source['applied']['binding']
                 or grant['consumers'] != self.placements
-                or now + .5 >= min(grant['expires_at'], grant['run_deadline'],
-                                    session['expires_at_ms'] / 1000, applied['expires_at_ms'] / 1000)
+                or now + .5 >= min(ends.values())
                 or grant['issued_at'] > now + .25):
-            raise ProviderDenied('Node dispatch authority ended.')
+            # The log names the limit that ended first, or none for a changed binding.
+            first = min(ends, key=ends.get)
+            raise ProviderDenied('Node dispatch authority ended'
+                                 + (f': {first}.' if now + .5 >= ends[first] else '.'))
         return source
 
     def _grant(self, claim, source, deadline, sequence, ceiling):
