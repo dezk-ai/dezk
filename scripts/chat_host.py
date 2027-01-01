@@ -2559,6 +2559,8 @@ class ChatHost:
         A multi-round turn (connector reads, ADR 0035) outlives one grant, and an
         unrenewed grant ends the turn at its first delivery past expiry. Renewal
         stops on the first denial: the run is then fenced by the ordinary path.
+        A call that got no answer is not a denial, and the dispatcher answers a
+        repeated renewal with the same grant, so that one is tried again too.
         """
         stop = threading.Event()
 
@@ -2576,10 +2578,12 @@ class ChatHost:
                 try:
                     run.publish()
                 except ProviderDenied as exc:
-                    if getattr(exc, 'retryable', False) is True:
-                        # The dispatcher's published freshness lapsed; the
-                        # grant stands until its own expiry and renewal is
-                        # tried again next interval. The run's deadline and
+                    unanswered = (getattr(exc, 'rpc_phase', None) in ('connect', 'send', 'receive')
+                                  and getattr(exc, 'rpc_error_class', None) != 'ProviderDenied')
+                    if getattr(exc, 'retryable', False) is True or unanswered:
+                        # The dispatcher's published freshness lapsed, or it did not
+                        # answer in time; the grant stands until its own expiry and
+                        # renewal is tried again next interval. The run's deadline and
                         # the grant's lifetime bound this, not this loop.
                         logging.getLogger(__name__).warning('Bot grant renewal waiting: %s', exc)
                         continue
