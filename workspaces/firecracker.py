@@ -1951,11 +1951,19 @@ class JailerBackend:
             log.close()
         self.processes[self.jail_id(state)] = process
         step("launch")
+        self.place_vcpus(group, config["machine-config"]["vcpu_count"], process)
+        step("vcpu_placement")
         self.wait_console(state, GUEST_LOGIN_MARKERS, timeout=GUEST_LOGIN_SECONDS,
                           ceiling=GUEST_LOGIN_CEILING_SECONDS)
         step("guest_login")
         logging.getLogger(__name__).warning("VM start steps: generation=%s %s", state.get("generation"),
                                             json.dumps(steps, separators=(",", ":")))
+
+    def place_vcpus(self, group, count, process):
+        """Keep the virtual processors in place on a host where a move can end the computer."""
+        from .firecracker_host import keep_vcpus_in_place, moved_vcpus_fail
+        if moved_vcpus_fail():
+            keep_vcpus_in_place(group, count, alive=lambda: process.poll() is None)
 
     def api_arguments(self, state):
         # A launch has no API socket.

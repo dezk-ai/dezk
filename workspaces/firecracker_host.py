@@ -1,10 +1,14 @@
-"""Read-only host controller readiness guard, not an isolation boundary."""
+"""Host readiness guard and processor placement of a computer, not an isolation boundary."""
 
+from collections import Counter
+import logging
 import os
 import json
 from pathlib import Path
 import re
 import stat
+import threading
+import time
 
 from .disk_writeback import parse_mountinfo
 from .errors import ProviderDenied
@@ -107,6 +111,78 @@ def guest_io_readiness(root=Path('/sys/fs/cgroup'), *, mountinfo=None):
                 'ready': root_io and 'io' in available and 'io' in enabled}
     except (OSError, ValueError, TypeError) as exc:
         raise ProviderDenied('Guest I/O readiness unavailable.') from exc
+VCPU_THREAD = "fc_vcpu"
+_placement = threading.Lock()
+
+
+def moved_vcpus_fail(vendor=Path("/sys/class/dmi/id/sys_vendor"), cpuinfo=Path("/proc/cpuinfo")):
+    """Whether this host is a virtual Amazon EC2 server.
+
+    On one, a virtual processor that moves to another processor is sometimes refused there
+    (KVM_EXIT_FAIL_ENTRY, reason 7), and Firecracker then ends the computer.
+    See https://github.com/firecracker-microvm/firecracker/issues/6635.
+    """
+    try:
+        if vendor.read_text().strip() != "Amazon EC2":
+            return False
+        with cpuinfo.open() as source:
+            return next(("hypervisor" in line.split() for line in source if line.startswith("flags")), False)
+    except (OSError, UnicodeError):
+        return False
+
+
+def _vcpus(group, proc):
+    """The threads of the virtual processors in one cgroup; a thread that ends meanwhile is left out."""
+    found = []
+    try:
+        threads = (group / "cgroup.threads").read_text().split()
+    except OSError:
+        return found
+    for thread in threads:
+        try:
+            if (proc / thread / "comm").read_text().startswith(VCPU_THREAD):
+                found.append(int(thread))
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def keep_vcpus_in_place(group, count, *, alive=lambda: True, seconds=5, proc=Path("/proc")):
+    """Give each virtual processor of a new computer one processor, the one with the fewest so far.
+
+    The other threads of the computer stay free. The kernel holds the placement, so it needs no record
+    and no cleanup. A failure leaves the computer running without a placement, and the log says so.
+    """
+    deadline, placed = time.monotonic() + seconds, set()
+    try:
+        processors = sorted(os.sched_getaffinity(0))
+        while len(placed) < count and alive() and time.monotonic() < deadline:
+            waiting = [thread for thread in _vcpus(group, proc) if thread not in placed]
+            if not waiting:
+                time.sleep(.002)
+                continue
+            with _placement:
+                used = Counter()
+                for other in group.parent.iterdir():
+                    for thread in _vcpus(other, proc) if other.is_dir() else ():
+                        try:
+                            held = os.sched_getaffinity(thread)
+                        except OSError:
+                            continue
+                        if len(held) == 1 < len(processors):
+                            used[next(iter(held))] += 1
+                for thread in waiting:
+                    target = min(processors, key=lambda processor: (used[processor], processor))
+                    os.sched_setaffinity(thread, {target})
+                    used[target] += 1
+                    placed.add(thread)
+    except OSError as exc:
+        logging.getLogger(__name__).warning("Virtual processors not kept in place: %s", type(exc).__name__)
+        return len(placed)
+    if len(placed) < count and alive():
+        logging.getLogger(__name__).warning("Virtual processors kept in place: %d of %d", len(placed), count)
+    return len(placed)
+
 
 if __name__ == "__main__":
     try:

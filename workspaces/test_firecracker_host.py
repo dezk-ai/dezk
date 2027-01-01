@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 
 from .firecracker import GUEST_LOGIN_MARKERS, JailerBackend, ProviderDenied
-from .firecracker_host import DENIAL, cgroup_launch_profile
+from .firecracker_host import DENIAL, cgroup_launch_profile, moved_vcpus_fail
 
 
 class HostControllerReadinessTests(SimpleTestCase):
@@ -163,3 +163,41 @@ class HostControllerReadinessTests(SimpleTestCase):
         (parent / "cgroup.subtree_control").unlink()
         with self.assertRaises(ProviderDenied):
             self.measure()
+        # A virtual Amazon EC2 server: a virtual processor that moves can end its computer, so each new one
+        # gets the processor with the fewest, also counting the computers that run already.
+        proc, cpuinfo, vendor = self.root / "proc", self.root / "cpuinfo", self.root / "sys_vendor"
+        held = {}
+        for group, threads in (("old", {11: "fc_vcpu 0", 12: "fc_vcpu 1", 13: "firecracker"}),
+                               ("new", {21: "firecracker", 22: "fc_vcpu 0", 23: "fc_vcpu 1", 24: "fc_vcpu 2"})):
+            (parent / group).mkdir()
+            (parent / group / "cgroup.threads").write_text("".join(f"{thread}\n" for thread in threads))
+            for thread, name in threads.items():
+                (proc / str(thread)).mkdir(parents=True)
+                (proc / str(thread) / "comm").write_text(name + "\n")
+                held[thread] = {0, 1, 2}
+        held.update({11: {0}, 12: {1}})
+        backend, process = JailerBackend.__new__(JailerBackend), Mock(poll=Mock(return_value=None))
+        from .firecracker_host import keep_vcpus_in_place
+        with patch("os.sched_getaffinity", side_effect=lambda thread: held.get(thread, {0, 1, 2})), \
+                patch("os.sched_setaffinity", side_effect=held.__setitem__), \
+                patch("workspaces.firecracker_host.keep_vcpus_in_place",
+                      side_effect=lambda *args, **options: keep_vcpus_in_place(*args, proc=proc, **options)):
+            for name, flags, expected in (("Dell Inc.", "vmx hypervisor", False), ("Amazon EC2", "vmx", False),
+                                          ("Amazon EC2", "vmx hypervisor", True)):
+                vendor.write_text(name + "\n")
+                cpuinfo.write_text(f"processor : 0\nflags : fpu {flags}\n")
+                self.assertIs(moved_vcpus_fail(vendor, cpuinfo), expected)
+                with patch("workspaces.firecracker_host.moved_vcpus_fail", return_value=expected):
+                    backend.place_vcpus(parent / "new", 3, process)
+                self.assertEqual(held[22] != {0, 1, 2}, expected)
+            self.assertEqual([held[thread] for thread in (11, 12, 13, 21, 22, 23, 24)],
+                             [{0}, {1}, {0, 1, 2}, {0, 1, 2}, {2}, {0}, {1}])
+            # A computer that ended, or a refused placement, does not stop the start.
+            process.poll.return_value = 1
+            with patch("workspaces.firecracker_host.moved_vcpus_fail", return_value=True):
+                backend.place_vcpus(parent / "gone", 3, process)
+                process.poll.return_value = None
+                with patch("os.sched_setaffinity", side_effect=PermissionError), \
+                        self.assertLogs("workspaces.firecracker_host", level="WARNING") as logs:
+                    backend.place_vcpus(parent / "new", 3, process)
+        self.assertIn("not kept in place: PermissionError", logs.output[0])
