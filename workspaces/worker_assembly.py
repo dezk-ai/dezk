@@ -389,6 +389,15 @@ def parallel_turns_image(revision):
     return isinstance(revision, str) and PARALLEL_TURNS_LABEL in image_features(revision)
 
 
+# The computer stores the results of the formulas of an Excel file that file.show sends.
+FILE_RESULTS_LABEL = 'file-show-results-v1'
+
+
+def file_results_image(revision):
+    """Whether the booted guest stores the missing formula results of a shown Excel file."""
+    return isinstance(revision, str) and FILE_RESULTS_LABEL in image_features(revision)
+
+
 def runner_host_calls_image(revision):
     """Whether the booted guest's runner passes host calls on."""
     return isinstance(revision, str) and RUNNER_HOST_CALLS_LABEL in image_features(revision)
@@ -962,6 +971,7 @@ def host_loop_settings(broker, config, session):
     broker.runner_notes = config.get('runner_notes') is True
     broker.runner_context = config.get('runner_context') is True
     broker.turn_name = config.get('parallel_turns_image') is True
+    broker.file_results = config.get('file_results_image') is True
     broker.note_session = session if callable(getattr(session, 'note_read', None)) else None
     # ADR 0316 section 3: the host runs background jobs for this workspace only where it set this.
     broker.job_content = (session.content if config.get('background_jobs') is True

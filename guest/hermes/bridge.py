@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import importlib
+import io
 import json
 import os
 from pathlib import Path
@@ -49,13 +50,14 @@ REQUEST_NAMESPACE = UUID("12b42904-9677-4c18-811a-a87f2f29a211")
 COPY_WORKSPACE_ROOT = Path('/run/workspace/home')
 # The slides of a deck that file.show sends. The computer's file service renders the shown bytes
 # (no IP sockets, private /tmp, no macros) and answers on a local socket that only this uid can open.
+# It also calculates the formulas of an Excel file that stored no result, so that a viewer shows them.
 SLIDES_SOCKET = '/run/workspace-files/local.sock'
 SLIDES_DECKS = frozenset({'.pptx', '.ppt', '.odp'})
 SLIDES_LIMIT = 20 * 1024 * 1024
 SLIDES_SECONDS = 75
 
 
-def _deck_slides(path, sha256, socket_path=SLIDES_SOCKET):
+def _deck_slides(path, sha256, socket_path=SLIDES_SOCKET, operation='slides', magic=b'%PDF-'):
     """The PDF of the deck at `path` whose bytes have `sha256`, or None. Any failure shows the deck alone."""
     import socket
     try:
@@ -72,7 +74,7 @@ def _deck_slides(path, sha256, socket_path=SLIDES_SOCKET):
                 if type(answer) is not dict or type(answer.get('result')) is not dict:
                     raise OSError('Slides unavailable.')
                 return answer['result']
-            opened = call('slides', path=relative, sha256=sha256)
+            opened = call(operation, path=relative, sha256=sha256)
             handle, size, digest = opened.get('handle'), opened.get('size'), opened.get('sha256')
             if type(handle) is not str or type(size) is not int or not 0 < size <= SLIDES_LIMIT:
                 raise OSError('Slides unavailable.')
@@ -85,11 +87,31 @@ def _deck_slides(path, sha256, socket_path=SLIDES_SOCKET):
                 data += piece
             call('close', handle=handle)
         data = bytes(data)
-        if len(data) != size or hashlib.sha256(data).hexdigest() != digest or not data.startswith(b'%PDF-'):
+        if len(data) != size or hashlib.sha256(data).hexdigest() != digest or not data.startswith(magic):
             return None
         return data
     except (OSError, ValueError, TypeError, UnicodeError):
         return None
+
+
+def _stored_results(path, info, sha256):
+    """The Excel file at `path` with the results that its formulas did not store, or None when nothing changes.
+    The workspace file gets them too, when it is still the file that `info` describes."""
+    data = _deck_slides(path, sha256, operation='results', magic=b'PK')
+    if data is None:
+        return None
+    made = path.with_name(f'.{uuid4().hex}.xlsx')
+    try:
+        made.write_bytes(data)
+        made.chmod(stat.S_IMODE(info.st_mode))
+        now = path.stat()
+        if (now.st_ino, now.st_size, now.st_mtime_ns) == (info.st_ino, info.st_size, info.st_mtime_ns):
+            made.replace(path)
+    except OSError:
+        pass
+    finally:
+        made.unlink(missing_ok=True)
+    return data
 # ADR 0129: a host-offered whole tool result, saved under the workspace home.
 RESULT_FILE_DIRECTORY = 'connector-results'
 # A whole host result or attachment written into the workspace (ADR 0129, ADR 0141);
@@ -633,6 +655,10 @@ class TurnBridge:
             # (dev, 2026-11-12), so the call's own name is not checked.
             if source_key == 'path' and path.suffix.lower() in SLIDES_DECKS and size <= SLIDES_LIMIT:
                 slides = _deck_slides(path, digest.hexdigest())
+            if (source_key == 'path' and path.suffix.lower() == '.xlsx' and size <= SLIDES_LIMIT
+                    and (filled := _stored_results(path, info, digest.hexdigest())) is not None):
+                source.close()
+                source, size, digest = io.BytesIO(filled), len(filled), hashlib.sha256(filled)
         except (OSError, ValueError, UnicodeError, TypeError):
             readable = False
             if source is not None:

@@ -115,7 +115,7 @@ class TurnImageTests(ModelBrokerV2Fixture):
         from testing.model_broker_v2_fixture import tool_event
         from .model_protocol import encode_context
         from .model_workspace_images import WorkspaceImageExecutor, workspace_image_host_tools
-        from .worker_assembly import file_show_tools, workspace_images_image
+        from .worker_assembly import file_results_image, file_show_tools, workspace_images_image
         fixture = ModelBrokerV2Fixture.sharing(self)
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -189,6 +189,8 @@ class TurnImageTests(ModelBrokerV2Fixture):
         for revision, expected in ((None, False), ('', False), ('base:workspace-images-v10', False),
                                    ('base:workspace-images-v1', True)):
             self.assertEqual(workspace_images_image(revision), expected)
+        self.assertEqual([file_results_image(item) for item in (None, 'base:workspace-images-v1', 'base:file-show-results-v1')],
+                         [False, False, True])
         from .firecracker import ProviderDenied
         with self.assertRaises(ProviderDenied):
             file_show_tools({'host_file_show_tools': True, 'host_workspace_image_tools': 'true'},

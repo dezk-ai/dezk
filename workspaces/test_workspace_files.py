@@ -1,5 +1,6 @@
 """ADR 0184 application guards and guest helper; not microVM qualification."""
 import hashlib
+import io
 from pathlib import Path
 import socket
 import tempfile
@@ -8,8 +9,9 @@ import time
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
+import zipfile
 
-from guest.workspace_files import CHUNK_LIMIT, FileError, encode, serve_connection
+from guest.workspace_files import CHUNK_LIMIT, FileError, encode, serve_connection, store_results
 from .firecracker import Owner, ProviderDenied
 from .workspace_file_contract import FileTarget
 from .workspace_files import SocketFileChannel, WorkspaceFiles, file_record
@@ -75,7 +77,40 @@ class FileSpikeTests(TestCase):
         self.addCleanup(channel.close)
         return channel
 
+    def check_stored_results(self):
+        """A shown Excel file gets the results that its formulas did not store, and nothing else changes."""
+        main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+        office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+
+        def book(part, cells, extra=b''):
+            made = io.BytesIO()
+            with zipfile.ZipFile(made, 'w') as package:
+                package.writestr(zipfile.ZipInfo('xl/workbook.xml'), f'<workbook xmlns="{main}" xmlns:r="{office}"><sheets>'
+                                 '<sheet name="A &amp; B" sheetId="1" r:id="rId9"/></sheets></workbook>')
+                package.writestr(zipfile.ZipInfo('xl/_rels/workbook.xml.rels'), f'<Relationships><Relationship Id="rId9" Target="{part}"/></Relationships>')
+                package.writestr(zipfile.ZipInfo('xl/' + part), f'<worksheet xmlns="{main}"><cols><col min="1"/></cols><sheetData><row r="1">{cells}</row></sheetData></worksheet>')
+                package.writestr(zipfile.ZipInfo('xl/media/image1.png'), extra)
+            return made.getvalue()
+        source = ('<c r="A1"><v>2</v></c><c r="B1" s="3"><f>A1*3</f><v></v></c><c r="C1"><f>A1&amp;"&lt;"</f><v/></c>'
+                  '<c r="D1"><f>NEWFN(1)</f><v></v></c><c r="E1" t="str"><f>""</f><v></v></c><c r="F1"/><c r="G1"><f>1/0</f></c>')
+        done = ('<c r="A1"><v>2</v></c><c r="B1" s="1"><f>A1*3</f><v>6</v></c><c r="C1" t="str"><f>x</f><v>2&lt;</v></c>'
+                '<c r="D1" t="e"><f>x</f><v>#NAME?</v></c><c r="G1" t="e"><f>1/0</f><v>#DIV/0!</v></c>')
+        calculated = Path(self.tmp.name, 'calculated.xlsx')
+        calculated.write_bytes(book('worksheets/sheet1.xml', done))
+        with patch('guest.workspace_files.convert', return_value=str(calculated)) as convert:
+            filled = store_results(book('worksheets/other.xml', source, b'picture'))
+            self.assertEqual(filled, book('worksheets/other.xml', source.replace(
+                '<f>A1*3</f><v></v>', '<f>A1*3</f><v>6</v>').replace(
+                '<c r="C1"><f>A1&amp;"&lt;"</f><v/>', '<c r="C1" t="str"><f>A1&amp;"&lt;"</f><v>2&lt;</v>').replace(
+                '<c r="G1"><f>1/0</f>', '<c r="G1" t="e"><f>1/0</f><v>#DIV/0!</v>'), b'picture'))
+            convert.reset_mock()
+            self.assertIsNone(store_results(book('worksheets/sheet1.xml', '<c r="A1"><f>1+1</f><v>2</v></c>')))
+            convert.assert_not_called()
+            with self.assertRaises(FileError):
+                store_results(b'PK\x03\x04 not a package')
+
     def test_round_trip_listing_writes_no_record_and_each_read_records_its_delivery(self):
+        self.check_stored_results()
         result = self.broker.listing(limit=2)
         self.assertEqual([e['name'] for e in result['entries']], ['empty', 'large'])
         self.assertTrue(result['truncated'])

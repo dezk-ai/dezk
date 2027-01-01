@@ -5,17 +5,20 @@ ADR 0188 adds new folders, moves, and a trash in the hidden `.trash` folder.
 ADR 0202 adds personal skills in a second fixed root, the Hermes skills folder.
 An internal change adds the workspace notes in a third fixed root, the Hermes memories folder.
 An internal change streams a large media file in place, by range, for the Files viewer's player.
-An internal change also renders a deck to PDF with LibreOffice, for the Files viewer's slide preview.
+An internal change also renders a deck to PDF with LibreOffice, for the Files viewer's slide preview,
+and stores the missing results of the formulas of an Excel file that the agent shows.
 Bots share this uid and can change the same files; nothing here isolates them."""
 import base64
 import ctypes
 import errno
 import fcntl
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import platform
+import posixpath
 import re
 import secrets
 import socket
@@ -25,6 +28,10 @@ import subprocess
 import tempfile
 import threading
 import time
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape
+import zipfile
+import zlib
 
 VERSION = 1
 PORT = 5261
@@ -84,6 +91,18 @@ MEDIA_LIMIT = 2 * 1024 * 1024 * 1024
 # private profile that disables macros, and inherits this unit's limits: no IP sockets, a private /tmp.
 DECK_EXTENSIONS = frozenset({'pptx', 'ppt', 'odp'})
 RENDER_SECONDS = 60
+# A viewer shows the result that an Excel file stores with each formula; openpyxl stores none. LibreOffice
+# calculates a copy, and only the missing results go into the file, so all its other parts stay as they are.
+RESULT_SECONDS = 20
+RESULT_XML_LIMIT = 200 * 1024 * 1024
+_CELL = re.compile(rb'<c((?:\s+[\w:]+="[^"]*")*)\s*>(.*?)</c>', re.DOTALL)
+_FORMULA = re.compile(rb'<f(?:\s[^>]*)?/>|<f(?:\s[^>]*)?>.*?</f>', re.DOTALL)
+_VALUE = re.compile(rb'<v(?:\s[^>]*)?/>|<v(?:\s[^>]*)?>(.*?)</v>', re.DOTALL)
+_ATTRIBUTE = re.compile(rb'\s+([\w:]+)="([^"]*)"')
+# LibreOffice gives #NAME? for a function that it does not have; Excel can have it, so that result is not stored.
+_RESULT_ERRORS = frozenset({'#DIV/0!', '#N/A', '#NULL!', '#NUM!', '#REF!', '#VALUE!'})
+_SHEET = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+_RELATION = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'
 RENDER_CACHE = 8
 SOFFICE = '/usr/bin/soffice'
 _NO_MACROS = '''<?xml version="1.0" encoding="UTF-8"?>
@@ -211,8 +230,8 @@ def _media_stamp(info):
                           .encode()).hexdigest()[:32]
 
 
-def convert_deck(deck, work):
-    """One deck to PDF in `work`; the process group ends with the call."""
+def convert(source, work, form='pdf', seconds=RENDER_SECONDS):
+    """One office file to `form` in `work`; the process group ends with the call."""
     profile = os.path.join(work, 'profile')
     os.makedirs(os.path.join(profile, 'user'))
     with open(os.path.join(profile, 'user', 'registrymodifications.xcu'), 'w') as settings:
@@ -221,11 +240,11 @@ def convert_deck(deck, work):
     os.mkdir(out)
     process = subprocess.Popen(
         [SOFFICE, f'-env:UserInstallation=file://{profile}', '--headless', '--invisible', '--norestore',
-         '--nologo', '--nodefault', '--nolockcheck', '--convert-to', 'pdf', '--outdir', out, deck],
+         '--nologo', '--nodefault', '--nolockcheck', '--convert-to', form, '--outdir', out, source],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=work,
         env={'HOME': work, 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}, start_new_session=True)
     try:
-        process.wait(timeout=RENDER_SECONDS)
+        process.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
         raise FileError('limit') from None
     finally:
@@ -234,10 +253,89 @@ def convert_deck(deck, work):
         except ProcessLookupError:
             pass
         process.wait()
-    pdf = os.path.join(out, Path(deck).stem + '.pdf')
-    if not os.path.isfile(pdf):
+    made = os.path.join(out, Path(source).stem + '.' + form)
+    if not os.path.isfile(made):
         raise FileError('unavailable')
-    return pdf
+    return made
+
+
+def _sheet_parts(book):
+    """{sheet name: its part} of an open Excel package."""
+    targets = {item.get('Id'): item.get('Target', '')
+               for item in ElementTree.fromstring(book.read('xl/_rels/workbook.xml.rels'))}
+    return {item.get('name'): posixpath.normpath(posixpath.join('/xl', targets[item.get(_RELATION)])).lstrip('/')
+            for item in ElementTree.fromstring(book.read('xl/workbook.xml')).iter(_SHEET + 'sheet')
+            if item.get(_RELATION) in targets}
+
+
+def _without_result(cell):
+    """The attributes of a formula cell that stores no result, or None. Text can be stored as empty."""
+    attributes, body = dict(_ATTRIBUTE.findall(cell[1])), cell[2]
+    value = _VALUE.search(body)
+    return (attributes if _FORMULA.search(body) and not (value and value[1]) and attributes.get(b't') != b'str'
+            and b'r' in attributes else None)
+
+
+def _calculated(book, part):
+    """{cell: (type, result)} of the formulas of one sheet that LibreOffice saved."""
+    found = {}
+    with book.open(part) as sheet:
+        for _, item in ElementTree.iterparse(sheet):
+            if item.tag == _SHEET + 'c' and item.find(_SHEET + 'f') is not None:
+                kind, value = item.get('t', 'n'), item.findtext(_SHEET + 'v')
+                if (kind == 'str' or value and (kind in ('n', 'b') or kind == 'e' and value in _RESULT_ERRORS)):
+                    found[item.get('r')] = kind, value or ''
+            if item.tag == _SHEET + 'row':
+                item.clear()
+    return found
+
+
+def _with_result(cell, results):
+    """One cell of a sheet, with its result when it is a formula that stored none."""
+    attributes = _without_result(cell)
+    result = None if attributes is None else results.get(attributes[b'r'].decode())
+    if result is None:
+        return cell[0]
+    kept = b''.join(b' %s="%s"' % pair for pair in _ATTRIBUTE.findall(cell[1]) if pair[0] != b't')
+    kind = b'' if result[0] == 'n' else b' t="%s"' % result[0].encode()
+    value = b'<v>' + escape(result[1]).encode() + b'</v>'
+    body = _FORMULA.sub(lambda formula: formula[0] + value, _VALUE.sub(b'', cell[2]), count=1)
+    return b'<c' + kept + kind + b'>' + body + b'</c>'
+
+
+def store_results(data):
+    """The Excel file with the results of its formulas that stored none, or None when it needs no change."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as book:
+            if sum(item.file_size for item in book.infolist()) > RESULT_XML_LIMIT:
+                raise FileError('too-large')
+            sheets = {name: (part, book.read(part)) for name, part in _sheet_parts(book).items()
+                      if part.startswith('xl/worksheets/')}
+            sheets = {name: (part, text) for name, (part, text) in sheets.items()
+                      if any(_without_result(cell) is not None for cell in _CELL.finditer(text))}
+            if not sheets:
+                return None
+            with tempfile.TemporaryDirectory() as work:
+                source = os.path.join(work, 'book.xlsx')
+                with open(source, 'wb') as copy:
+                    copy.write(data)
+                changed = {}
+                with zipfile.ZipFile(convert(source, work, 'xlsx', RESULT_SECONDS)) as done:
+                    parts = _sheet_parts(done)
+                    for name, (part, text) in sheets.items():
+                        results = _calculated(done, parts[name]) if name in parts else {}
+                        filled = _CELL.sub(lambda cell, results=results: _with_result(cell, results), text)
+                        if filled != text:
+                            changed[part] = filled
+            if not changed:
+                return None
+            made = io.BytesIO()
+            with zipfile.ZipFile(made, 'w') as target:
+                for item in book.infolist():
+                    target.writestr(item, changed[item.filename] if item.filename in changed else book.read(item))
+            return made.getvalue()
+    except (zipfile.BadZipFile, zlib.error, ElementTree.ParseError, KeyError, NotImplementedError, RuntimeError, UnicodeError):
+        raise FileError('unavailable') from None
 
 
 class Files:
@@ -305,16 +403,8 @@ class Files:
             raise FileError('changed')
         return {'offset': offset, 'data': base64.b64encode(block).decode('ascii')}
 
-    def render(self, path, expected=None):
-        """A deck's PDF rendering as a read handle, kept for its exact bytes.
-        With `expected`, only the deck whose bytes have that sha256 renders; another is 'changed'."""
-        if self.pending or self.staged:
-            raise FileError('limit')
-        path_checked(path)
-        name = path.rsplit('/', 1)[-1]
-        extension = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
-        if extension not in DECK_EXTENSIONS:
-            raise FileError('invalid-request')
+    def _whole(self, path, expected=None):
+        """The bytes of one file; with `expected`, only the bytes that have that sha256."""
         with os.fdopen(open_beneath(self.root, path), 'rb') as source:
             before = os.fstat(source.fileno())
             if not stat.S_ISREG(before.st_mode):
@@ -326,6 +416,45 @@ class Files:
                 raise FileError('changed')
         if expected is not None and hashlib.sha256(data).hexdigest() != expected:
             raise FileError('changed')
+        return data
+
+    def results(self, path, sha256):
+        """The Excel file whose bytes have that sha256, with the results that its formulas did not store, as a
+        read handle. A size of 0 and no handle say that it needs no change."""
+        if self.pending or self.staged:
+            raise FileError('limit')
+        path_checked(path)
+        if not path.lower().endswith('.xlsx'):
+            raise FileError('invalid-request')
+        data = self._whole(path, sha256)
+        if not _render_lock.acquire(timeout=RESULT_SECONDS):
+            raise FileError('limit')
+        try:
+            filled = store_results(data)
+        finally:
+            _render_lock.release()
+        if filled is None:
+            return {'handle': None, 'size': 0, 'sha256': None}
+        if len(filled) > FILE_LIMIT:
+            raise FileError('too-large')
+        return self._opened(io.BytesIO(filled), len(filled), hashlib.sha256(filled).hexdigest())
+
+    def _opened(self, file, size, digest):
+        handle = secrets.token_hex(16)
+        self.pending = {'handle': handle, 'file': file, 'offset': 0, 'expires': self.clock() + HANDLE_SECONDS}
+        return {'handle': handle, 'size': size, 'sha256': digest}
+
+    def render(self, path, expected=None):
+        """A deck's PDF rendering as a read handle, kept for its exact bytes.
+        With `expected`, only the deck whose bytes have that sha256 renders; another is 'changed'."""
+        if self.pending or self.staged:
+            raise FileError('limit')
+        path_checked(path)
+        name = path.rsplit('/', 1)[-1]
+        extension = name.rsplit('.', 1)[-1].lower() if '.' in name else ''
+        if extension not in DECK_EXTENSIONS:
+            raise FileError('invalid-request')
+        data = self._whole(path, expected)
         cache = os.path.join(tempfile.gettempdir(), 'deck-renders')
         os.makedirs(cache, mode=0o700, exist_ok=True)
         cached = os.path.join(cache, hashlib.sha256(data).hexdigest() + '.pdf')
@@ -339,7 +468,7 @@ class Files:
                     deck = os.path.join(work, 'deck.' + extension)
                     with open(deck, 'wb') as copy:
                         copy.write(data)
-                    pdf = convert_deck(deck, work)
+                    pdf = convert(deck, work)
                     if os.path.getsize(pdf) > FILE_LIMIT:
                         raise FileError('too-large')
                     os.replace(pdf, cached)
@@ -357,9 +486,7 @@ class Files:
             rendering.close()
             raise FileError('too-large')
         rendering.seek(0)
-        handle = secrets.token_hex(16)
-        self.pending = {'handle': handle, 'file': rendering, 'offset': 0, 'expires': self.clock() + HANDLE_SECONDS}
-        return {'handle': handle, 'size': count, 'sha256': digest.hexdigest()}
+        return self._opened(rendering, count, digest.hexdigest())
 
     def listing(self, path, limit, *, after='', revision=None):
         path_checked(path, root=True)
@@ -1322,7 +1449,7 @@ class Files:
         fields = {'list': {'path', 'limit'}, 'page': {'path', 'limit', 'after', 'revision'}, 'open': {'path'},
                   'chunk': {'handle', 'offset', 'limit'}, 'close': {'handle'},
                   'stream_open': {'path'}, 'range': {'handle', 'offset', 'limit'}, 'render': {'path'},
-                  'slides': {'path', 'sha256'},
+                  'slides': {'path', 'sha256'}, 'results': {'path', 'sha256'},
                   'upload_open': {'path', 'size', 'sha256'},
                   'upload_chunk': {'handle', 'offset', 'data'}, 'upload_commit': {'handle'},
                   'mkdir': {'path'}, 'move': {'path', 'destination'}, 'trash': {'path'}, 'trash_list': set(),
@@ -1359,11 +1486,11 @@ class Files:
             return self.stream_open(**values)
         if operation == 'render':
             return self.render(**values)
-        if operation == 'slides':
+        if operation in ('slides', 'results'):
             digest = values['sha256']
             if type(digest) is not str or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
                 raise FileError('invalid-request')
-            return self.render(values['path'], expected=digest)
+            return self.results(**values) if operation == 'results' else self.render(values['path'], expected=digest)
         if operation == 'range':
             return self.range_read(**values)
         item = self._read(values['handle'])
@@ -1407,11 +1534,11 @@ def serve_connection(connection, root, skills_root=None, notes_root=None, operat
                 files.close()
 
 
-# The computer's own agent renders the slides of a deck it shows, here rather than in its own process:
+# The computer's own agent renders a deck and calculates an Excel file it shows, here rather than in its own process:
 # this unit has no IP sockets, a private /tmp, and LibreOffice runs without macros. The socket is in this
 # unit's runtime folder (mode 0700, user ubuntu, the agent's uid) and takes only these operations.
 LOCAL_SOCKET = '/run/workspace-files/local.sock'
-LOCAL_OPERATIONS = frozenset({'slides', 'chunk', 'close'})
+LOCAL_OPERATIONS = frozenset({'slides', 'results', 'chunk', 'close'})
 
 
 def serve_local(root, path=LOCAL_SOCKET):
