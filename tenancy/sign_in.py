@@ -412,7 +412,8 @@ class SessionLimitMiddleware:
         user = getattr(request, 'user', None)
         if user is None or not user.is_authenticated:
             response = self.get_response(request)
-            return self._after_response(request, response)
+            self._enforce_concurrent_if_open(request)
+            return response
         now = _now()
         data = request.session
         reason = ended_by(data, now)
@@ -437,9 +438,11 @@ class SessionLimitMiddleware:
         if of_session(data)[1] is None and data.get_expiry_date().timestamp() - now < settings.SESSION_COOKIE_AGE / 2:
             data.set_expiry(session_expiry(now, None, now=now))
         response = self.get_response(request)
-        return self._after_response(request, response)
+        marks = self._enforce_concurrent_if_open(request)
+        return response if marks is None else marks.responding(request, response)
 
-    def _after_response(self, request, response):
+    @staticmethod
+    def _enforce_concurrent_if_open(request):
         marks = extension_marks()
         if marks is None and getattr(request, 'user', None) is not None and request.user.is_authenticated:
             should_enforce = bool(getattr(request, '_enforce_concurrent_session', False))
@@ -458,7 +461,7 @@ class SessionLimitMiddleware:
                     member = selected(request)
                     if member is not None:
                         enforce_concurrent_limit(member, keep_session_key=request.session.session_key)
-        return response if marks is None else marks.responding(request, response)
+        return marks
 
     def preserved_sign_in_flow(self, request):
         if not self.sign_in_path(request.path):

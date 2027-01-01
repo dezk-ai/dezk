@@ -93,7 +93,8 @@ def enforce_concurrent_limit(member, *, keep_session_key, on_evict=None):
         if stale_keys:
             SessionMembership.objects.filter(session_key__in=stale_keys).delete()
         active_rows = [row for row in live_rows if row.session_key in existing_keys]
-        excess = len(active_rows) - limit
+        kept_present = any(row.session_key == keep_session_key for row in active_rows)
+        excess = len(active_rows) + (0 if kept_present else 1) - limit
         if excess <= 0:
             return 0
         candidates = [row for row in active_rows if row.session_key != keep_session_key][:excess]

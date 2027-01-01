@@ -103,6 +103,10 @@ class SessionStore(DatabaseSessionStore):
         seen, now_seen = _stamp(old.get(SEEN_KEY)), _stamp(new.get(SEEN_KEY))
         return seen != now_seen and (seen is None or now_seen is None or now_seen < seen)
 
+    def flush(self):
+        self._rotated_metadata = None
+        super().flush()
+
     def cycle_key(self):
         old_key = self.session_key
         if old_key:
