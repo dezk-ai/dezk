@@ -943,10 +943,12 @@ def public_page(request, page_id):
         css_href = _page_kit_stylesheet_href(assets_html)
         if not css_href:
             log.warning('Could not find page-kit stylesheet href for public page %s.', page_id)
+        from .company_control_guards import page_link_policy_for_published
         response = render(request, 'tenancy/published_page.html', {
             'title': row.title, 'updated': row.updated_at or row.created_at,
             'page_kit_css': css_href,
             'page': {'module': row.module, 'data': row.data, 'runtime': row.runtime,
+                     'links': page_link_policy_for_published(row),
                      **_live(row, f'/p/{row.page_id}/version')}})
     # ADR 0280, an exception to ADR 0224: a document whose page follows its file may ask this
     # site for the version. The page runs in its own sandboxed frame, whose policy keeps connect-src 'none'.

@@ -21,7 +21,7 @@ from .activity_settings import notice as activity_notice
 from .capability_contract import Capability as C
 from .company_view import logo_url
 from .models import Membership
-from .company_control_guards import interactive_pages
+from .company_control_guards import interactive_pages, page_link_policy
 from .published_pages import file_permits, permits as published_pages_permit
 from .member_hooks import shell_fields as hook_fields
 from .edition_features import snapshot as feature_snapshot
@@ -217,6 +217,8 @@ def _shell(context):
         'rooms': context.get('rooms_snapshot') is not None,
         # ADR 0224: whether the chat page runs a bot's interactive page; display data only.
         'pages': bool(member is not None and interactive_pages(member.organization)),
+        # ADR 0224: company link policy for clickable dashboard links; display data only.
+        'page_links': page_link_policy(member) if member is not None else None,
         # Whether a member may publish a shown page at a public link; display data only.
         'page_publishing': bool(member is not None and published_pages_permit(member)),
         # ADR 0280: whether a member may share a shown file that is not a page; display data only.

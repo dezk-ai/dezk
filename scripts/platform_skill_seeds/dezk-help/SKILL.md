@@ -63,7 +63,7 @@ Open Files or `/files`; `/attach` attaches files; Upload in Files adds one.
 A sleeping computer stops file work; follow recovery steps.
 Open a file to preview it; failed previews change nothing; Download gives the original.
 Your browser sandbox runs interactive artifacts without sign-in or data fetch; navigation can still send requests before closing.
-Links show their address before Open; off for the company or in rooms, source shows.
+Dashboard links open allowed https:// URLs in a new tab (with Copy); blocked links say why. Off or in rooms: source shows.
 HTML scripts run at once unless pages are off; if a page fails, use Try again or Source.
 Share under an artifact, page or file follows it; public links update only when published in Shared, where Manage stops them.
 An app uses only its own server.

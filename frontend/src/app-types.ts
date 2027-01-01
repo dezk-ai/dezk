@@ -9,6 +9,7 @@ import type {InterfaceMode} from './interface-mode';
 import type {About} from './about';
 import type {AnnouncementConfig} from './announcements';
 import type {SignInMethod} from './last-sign-in';
+import type {PageLinkPolicy} from './page-links';
 
 /* The saved model selection's "Technical details", as the template page draws them (step 4a). */
 export type ModelSelectionDetail = {default: true; text: string; revision: number | null}
@@ -97,7 +98,7 @@ export type Bootstrap = {
     desktop: {configured: boolean; renewable: boolean; locked_down: boolean; provisioned: boolean; state: string;
       resources?: {profile: string; memory_mib: number; vcpus: number; disk_mib: number} | null};
     // ADR 0224: whether the company lets the chat run a bot's interactive page.
-    pages?: boolean; page_publishing?: boolean; file_sharing?: boolean;
+    pages?: boolean; page_links?: PageLinkPolicy | null; page_publishing?: boolean; file_sharing?: boolean;
     rooms?: boolean; admin_assistant?: boolean; assistant_bots?: boolean;
     settings: boolean; company_tabs: Tab[]; company_tab_labels: Record<string, string>; company_tab: Tab; models_task: string;
     models_current_label: string; models_review_label?: string; model_selection_available: boolean | null;

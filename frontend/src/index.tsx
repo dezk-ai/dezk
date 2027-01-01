@@ -36,7 +36,7 @@ export {startDesktop} from './desktop-controller';
 export {setAgentLookup} from './agent-directory';
 export {startApp} from './app';
 // ADR 0224: the shell's answer on interactive pages; app.tsx sets it at start.
-export {setPagesAllowed} from './page-preview';
+export {evaluatePageLink, setPageLinkPolicy, setPagesAllowed} from './page-preview';
 export {printPageFrame, sanitizePageCssResult, sanitizePageSnapshot, sanitizePageSnapshotResult} from './page-print';
 // ADR 0305: the shell's company browser voice setting; app.tsx sets it at start.
 export {setReadAloudCompany, mountReadAloudSettings, resumeSteeredReply} from './read-aloud';

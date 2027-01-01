@@ -94,6 +94,197 @@ def interactive_pages(organization):
     return policy is not None and policy.mode != 'none'
 
 
+def _normalize_policy_hosts(values):
+    """Lowercase canonical hostnames or wildcard patterns from policy rules or settings."""
+    from workspaces.hostname_policy import HostnamePolicyError, normalize_hostname
+    out = set()
+    for value in values or ():
+        raw = value.get('hostname', '') if isinstance(value, dict) else value
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip().lower().rstrip('.')
+        if not cleaned:
+            continue
+        try:
+            out.add(normalize_hostname(cleaned))
+        except HostnamePolicyError:
+            continue
+    return out
+
+
+def _connector_hostnames(organization, team_ids=None, *, public_only=False):
+    """Hostnames of enabled https connectors offered to the member (or everyone for public pages)."""
+    from urllib.parse import urlparse
+    from workspaces.hostname_policy import HostnamePolicyError, normalize_hostname
+    from .connector_endpoints import EVERYONE, current_connectors, offered_to
+    hosts = set()
+    for record in current_connectors(organization):
+        if public_only:
+            if not record.enabled or record.removed or record.audience != EVERYONE:
+                continue
+        elif not offered_to(record, team_ids or ()):
+            continue
+        try:
+            parsed = urlparse(str(record.origin or '').strip())
+        except ValueError:
+            continue
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+            continue
+        host = parsed.hostname.strip().lower().rstrip('.')
+        if host.startswith('*.'):
+            continue
+        try:
+            hosts.add(normalize_hostname(host))
+        except HostnamePolicyError:
+            continue
+    return sorted(hosts)
+
+
+def _page_link_deny_list(policy):
+    from django.conf import settings
+    from workspaces.hostname_policy import HostnamePolicyError
+    from workspaces.network_platform_ranges import platform_hostname_rules
+    denied = _normalize_policy_hosts(policy.company_locks) | _normalize_policy_hosts(policy.company_restrictions)
+    for setting_name in ('PLATFORM_DENIALS', 'MANDATORY_MEDIATION'):
+        raw = getattr(settings, setting_name, ()) or ()
+        try:
+            denied |= _normalize_policy_hosts(platform_hostname_rules(raw))
+        except HostnamePolicyError:
+            denied |= _normalize_policy_hosts(raw)
+    return sorted(denied)
+
+
+def _page_link_policy_for_org(organization, *, team_ids=None, public_only=False):
+    """Application guard describing which https links a dashboard may open or copy.
+
+    This is display and client-policy data, not an operating-system boundary.
+    """
+    if profile_restricts(organization.workspace_profile, WorkspaceOperation.UNMEDIATED_ROUTE):
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Your company security policy blocks external links from dashboards.',
+        }
+    from .company_controls import settings_for
+    values = settings_for(organization.pk)
+    if not values['unmediated_routes']:
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Your company security policy blocks external links from dashboards.',
+        }
+    if not values['interactive_pages']:
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Interactive pages are turned off for your company.',
+        }
+    from .hostname_policy import current_hostname_policy
+    policy = current_hostname_policy(organization)
+    if policy is None or policy.mode == 'none':
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Your company network policy blocks external access ("No egress"), so links cannot be opened or copied.',
+        }
+    deny = _page_link_deny_list(policy)
+    allow = set(_connector_hostnames(organization, team_ids=team_ids, public_only=public_only))
+    if policy.mode in ('allow-all', 'defaults-plus-team'):
+        allow |= _normalize_policy_hosts(policy.company_defaults)
+    if not public_only and team_ids:
+        grants = policy.team_grants or {}
+        for team_id in team_ids:
+            allow |= _normalize_policy_hosts(grants.get(str(team_id), ()))
+    if policy.mode == 'allow-all':
+        return {
+            'mode': 'allow-all',
+            'allow': sorted(allow),
+            'deny': deny,
+            'copy_allowed': True,
+            'reason': '',
+        }
+    return {
+        'mode': 'allowlist',
+        'allow': sorted(allow),
+        'deny': deny,
+        'copy_allowed': True,
+        'reason': '',
+    }
+
+
+def page_link_policy(member):
+    """Dashboard link policy snapshot for an authenticated company member (ADR 0224)."""
+    if member is None:
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Sign in to open links from dashboards.',
+        }
+    from .teams import active_team_ids
+    return _page_link_policy_for_org(member.organization, team_ids=active_team_ids(member))
+
+
+def page_link_policy_for_published(row):
+    """Dashboard link policy snapshot for an anonymous published page (ADR 0224).
+
+    Never exposes internal company allow, deny, or team-grant hostnames.
+    """
+    organization = row.membership.organization
+    if profile_restricts(organization.workspace_profile, WorkspaceOperation.UNMEDIATED_ROUTE):
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Your company security policy blocks external links from dashboards.',
+        }
+    from .company_controls import settings_for
+    values = settings_for(organization.pk)
+    if not values['unmediated_routes']:
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Your company security policy blocks external links from dashboards.',
+        }
+    if not values['interactive_pages']:
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Interactive pages are turned off for your company.',
+        }
+    from .hostname_policy import current_hostname_policy
+    policy = current_hostname_policy(organization)
+    if policy is None or policy.mode == 'none':
+        return {
+            'mode': 'blocked',
+            'allow': [],
+            'deny': [],
+            'copy_allowed': False,
+            'reason': 'Your company network policy blocks external access ("No egress"), so links cannot be opened or copied.',
+        }
+    return {
+        'mode': 'confirm',
+        'allow': [],
+        'deny': [],
+        'copy_allowed': True,
+        'reason': '',
+    }
+
+
 def without_device_operations(dimensions):
     """ADR 0157 item 7: a policy dimension list without the operations that an administrator switches on
     (``tenancy.company_defaults.refused``), inbound apps included. A stored operation is refused in each edition."""

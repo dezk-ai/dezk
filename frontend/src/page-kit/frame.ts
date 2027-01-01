@@ -87,14 +87,14 @@ function linked(module: string) {
   return text + module.slice(from);
 }
 
-async function start(module: string, data: unknown) {
+async function start(module: string, data: unknown, copyAllowed: boolean) {
   const url = blobUrl(linked(module));
   let page: {default?: unknown};
   try { page = await import(/* @vite-ignore */ url); }
   finally { URL.revokeObjectURL(url); }
   if (typeof page.default !== 'function') throw new Error('The page module has no default component.');
   createRoot(document.getElementById('page')!).render(
-    createElement(Boundary, null, createElement(pageKit.__PageRoot, {data}, createElement(page.default as () => ReactNode))));
+    createElement(Boundary, null, createElement(pageKit.__PageRoot, {data, copyAllowed}, createElement(page.default as () => ReactNode))));
 }
 
 /* ADR 0224: no browser control stops a frame from navigating itself, and a
@@ -113,6 +113,9 @@ window.addEventListener('message', event => {
   if (event.source !== parent) return;
   if (started) {
     if (event.data?.type === 'page-theme') theme(event.data.tokens, event.data.scheme);
+    else if (event.data?.type === 'page-copy-result' && typeof event.data.href === 'string') {
+      pageKit.__notifyLinkCopied(event.data.href, Boolean(event.data.ok));
+    }
     else if (event.data?.type === 'page-print-request' && typeof event.data.id === 'string' && event.data.id.length <= 64) {
       const main = document.getElementById('page');
       const html = main ? main.innerHTML : '';
@@ -137,11 +140,11 @@ window.addEventListener('message', event => {
   // The chat asks again when its listener came after this frame's first ready.
   if (event.data?.type === 'page-ping') { parent.postMessage({type: 'page-ready'}, '*'); return; }
   if (event.data?.type !== 'page-init') return;
-  const {module, data, tokens, scheme} = event.data;
+  const {module, data, tokens, scheme, copyAllowed} = event.data;
   if (typeof module !== 'string' || !data || typeof data !== 'object' || Array.isArray(data)) return;
   started = true;
   theme(tokens, scheme);
-  start(module, data).catch(error => fail(error?.message || 'The page could not start.'));
+  start(module, data, copyAllowed !== false).catch(error => fail(error?.message || 'The page could not start.'));
 });
 const EXTENSION_ORIGIN = /(?:chrome|moz|safari|safari-web|edge)-extension:\/\//i;
 function topStackFrame(stack: string): string {

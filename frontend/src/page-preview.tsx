@@ -25,37 +25,47 @@ import {languageOf} from './code-languages';
 import {poll} from './polling';
 import {themeTokens} from './theme-tokens';
 import {printPageFrame} from './page-print';
+import {DEFAULT_LINK_POLICY, evaluatePageLink, extractDataUrls, hasUserActivation, normalizePageLinkPolicy, validatePageLink, type PageLinkPolicy} from './page-links';
 import {REACH_DETAIL, REACH_NAME, offeredReaches, reachLine} from './reach';
 import {Slot} from './slots';
+
+export {evaluatePageLink, type PageLinkPolicy} from './page-links';
 
 export const PAGE = 'application/vnd.agent-platform.page+json';
 const FRAME = '/pages/frame/';
 // The frame that runs an HTML file; since an internal change it runs at once.
 const HTML_FRAME = '/files/run-frame/';
 const STARTUP_MS = 10_000;
-const LINK_LIMIT = 2048;
 
 /** An https address that a page asks to open, or null. */
 export function pageLink(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > LINK_LIMIT) return null;
-  try {
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
-  } catch { return null; }
+  const checked = validatePageLink(value);
+  return 'href' in checked ? checked.href : null;
 }
 const MIN_HEIGHT = 160, MAX_HEIGHT = 2400, START_HEIGHT = 480;
 
 type Kept = {title?: string; source: string; data: Record<string, unknown>; module: string; runtime: number};
+type LinkNotice = {kind: 'popup-blocked' | 'confirm' | 'blocked'; href: string | null; reason: string; copyAllowed: boolean};
 
 let allowed = false, publishing = false, reachSnapshot: unknown = null, fileSharing = false;
+let currentLinkPolicy: PageLinkPolicy = DEFAULT_LINK_POLICY;
 const listeners = new Set<() => void>();
+/** Update the company link policy applied to interactive page links. */
+export function setPageLinkPolicy(policy: PageLinkPolicy | null | undefined) {
+  const next = policy == null ? DEFAULT_LINK_POLICY : normalizePageLinkPolicy(policy);
+  if (JSON.stringify(currentLinkPolicy) === JSON.stringify(next)) return;
+  currentLinkPolicy = next;
+  listeners.forEach(listener => listener());
+}
 /** The shell's `pages`: whether the company lets the chat run interactive pages. ADR 0280: and
  * whether a member may share a shown file that is not a page. docs/editions.md decision 2f: `reach` is the snapshot
  * (the shell) that the `share.reach` entries of an extension read for the share of a shown page or file; the open
  * edition offers each reach. */
-export function setPagesAllowed(value: boolean, publish = false, reach: unknown = null, files = false) {
-  if (allowed === value && publishing === publish && reachSnapshot === reach && fileSharing === files) return;
-  allowed = value; publishing = publish; reachSnapshot = reach; fileSharing = files;
+export function setPagesAllowed(value: boolean, publish = false, reach: unknown = null, files = false, linkPolicy?: PageLinkPolicy | null) {
+  const nextPolicy = linkPolicy === undefined ? currentLinkPolicy : (linkPolicy == null ? DEFAULT_LINK_POLICY : normalizePageLinkPolicy(linkPolicy));
+  const policyChanged = JSON.stringify(currentLinkPolicy) !== JSON.stringify(nextPolicy);
+  if (allowed === value && publishing === publish && reachSnapshot === reach && fileSharing === files && !policyChanged) return;
+  allowed = value; publishing = publish; reachSnapshot = reach; fileSharing = files; currentLinkPolicy = nextPolicy;
   listeners.forEach(listener => listener());
 }
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
@@ -132,7 +142,13 @@ function parse(text: string): Kept | null {
 
 
 /** The message that starts a kept page; the colour tokens are read when the frame is ready. */
-const pageInit = (page: Kept | null) => () => ({type: 'page-init', module: page?.module, data: page?.data, ...themeTokens()});
+const pageInit = (page: Kept | null) => () => ({
+  type: 'page-init',
+  module: page?.module,
+  data: page?.data,
+  copyAllowed: currentLinkPolicy.copy_allowed,
+  ...themeTokens(),
+});
 
 function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, title, onClosed}: {src?: string; init: () => Record<string, unknown>;
   className?: string; sized?: boolean; title: string; onClosed: () => void}) {
@@ -141,13 +157,15 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
   const [failure, setFailure] = useState('');
   const [startup, setStartup] = useState<'loading' | 'ready' | 'late'>('loading');
   const [attempt, setAttempt] = useState(0);
-  const [asked, setAsked] = useState<string | null>(null);
-  const askedRef = useRef<string | null>(null);
-  const ask = (link: string | null) => { askedRef.current = link; setAsked(link); };
+  const [notice, setNotice] = useState<LinkNotice | null>(null);
+  const [copyStatus, setCopyStatus] = useState('');
+  const noticeRef = useRef<LinkNotice | null>(null);
+  const dataUrlsRef = useRef<Set<string>>(new Set());
+  const showNotice = (next: LinkNotice | null) => { noticeRef.current = next; setNotice(next); };
   useEffect(() => {
     const frame = ref.current!;
-    let loads = 0, sent = false;
-    setStartup('loading'); setFailure('');
+    let loads = 0, sent = false, copyTimer = 0;
+    setStartup('loading'); setFailure(''); setCopyStatus('');
     const deadline = window.setTimeout(() => setStartup('late'), STARTUP_MS);
     // The first load is the platform document; any later one is the page leaving it.
     const loaded = () => {
@@ -161,16 +179,78 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
       if (data?.type === 'page-ready' && !sent) {
         sent = true;
         window.clearTimeout(deadline); setStartup('ready');
-        frame.contentWindow!.postMessage(init(), '*');
+        const payload = init();
+        dataUrlsRef.current = extractDataUrls(payload.data);
+        frame.contentWindow!.postMessage(payload, '*');
       } else if (data?.type === 'page-height' && Number.isFinite(data.height)) {
         setHeight(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(data.height))));
       } else if (data?.type === 'page-failed' && typeof data.message === 'string') {
         window.clearTimeout(deadline); setStartup('ready');
         setFailure(data.message.slice(0, 300));
       } else if (data?.type === 'page-open') {
-        // The first ask stays until the member answers it, so the page cannot swap the address under the button.
-        const link = pageLink(data.href);
-        if (link && !askedRef.current) ask(link);
+        const activation = hasUserActivation();
+        if (activation === false || document.activeElement !== frame) return;
+        const decision = evaluatePageLink(data.href, currentLinkPolicy, dataUrlsRef.current);
+        if (decision.action === 'open' && decision.href) {
+          if (activation === true) {
+            const opened = window.open(decision.href, '_blank', 'noopener,noreferrer');
+            if (opened) { showNotice(null); return; }
+            if (!noticeRef.current) {
+              showNotice({
+                kind: 'popup-blocked',
+                href: decision.href,
+                reason: 'Your browser blocked opening this link in a new tab.',
+                copyAllowed: decision.copyAllowed,
+              });
+            }
+            return;
+          }
+          if (!noticeRef.current) {
+            showNotice({
+              kind: 'confirm',
+              href: decision.href,
+              reason: 'This page asks to open this address in a new tab:',
+              copyAllowed: decision.copyAllowed,
+            });
+          }
+        } else if (decision.action === 'confirm' && decision.href) {
+          if (!noticeRef.current) {
+            showNotice({
+              kind: 'confirm',
+              href: decision.href,
+              reason: decision.reason,
+              copyAllowed: decision.copyAllowed,
+            });
+          }
+        } else if (!noticeRef.current) {
+          showNotice({kind: 'blocked', href: decision.href, reason: decision.reason, copyAllowed: decision.copyAllowed});
+        }
+      } else if (data?.type === 'page-copy') {
+        if (hasUserActivation() !== true || document.activeElement !== frame) return;
+        const decision = evaluatePageLink(data.href, currentLinkPolicy, dataUrlsRef.current);
+        if (decision.href && decision.copyAllowed) {
+          const target = decision.href;
+          if (!navigator.clipboard?.writeText) {
+            if (!noticeRef.current) {
+              showNotice({kind: 'blocked', href: target, reason: 'Clipboard access is unavailable. Copy this link manually:', copyAllowed: true});
+            }
+            return;
+          }
+          void navigator.clipboard.writeText(target).then(() => {
+            frame.contentWindow?.postMessage({type: 'page-copy-result', href: target, ok: true}, '*');
+            showNotice(null);
+            setCopyStatus('Link copied.');
+            window.clearTimeout(copyTimer);
+            copyTimer = window.setTimeout(() => setCopyStatus(''), 1500);
+          }).catch(() => {
+            frame.contentWindow?.postMessage({type: 'page-copy-result', href: target, ok: false}, '*');
+            if (!noticeRef.current) {
+              showNotice({kind: 'blocked', href: target, reason: 'Could not copy automatically. Copy this link manually:', copyAllowed: true});
+            }
+          });
+        } else if (!noticeRef.current) {
+          showNotice({kind: 'blocked', href: decision.href, reason: decision.reason, copyAllowed: false});
+        }
       } else if (data?.type === 'page-left') {
         // The page started a navigation: close it before it sends more.
         onClosed();
@@ -185,19 +265,25 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
     // A frame that loaded before this listener said ready to no one and waits;
     // it answers this ping with ready again. One that has not loaded drops it.
     frame.contentWindow?.postMessage({type: 'page-ping'}, '*');
-    return () => { window.clearTimeout(deadline); themeObserver?.disconnect(); frame.removeEventListener('load', loaded); window.removeEventListener('message', message); };
+    return () => { window.clearTimeout(deadline); window.clearTimeout(copyTimer); themeObserver?.disconnect(); frame.removeEventListener('load', loaded); window.removeEventListener('message', message); };
   }, [init, attempt, src]);
   return <>
     {startup === 'loading' && <p className="muted file-preview-note" role="status">Opening page…</p>}
     {startup === 'late' && <p className="muted file-preview-note" role="status">The page did not start. <button type="button" className="quiet small-button" onClick={() => setAttempt(value => value + 1)}>Try again to open {title}</button> Or open Source.</p>}
     <iframe key={attempt} ref={ref} className={className} src={src} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer"
       allow="" style={sized ? {height} : undefined}/>
-    {asked && <div className="page-publish" role="group" aria-label="Open a link from this page">
-      <p className="small">This page asks to open this address in a new tab:</p>
-      <code className="security-code app-link">{asked}</code>
-      <div className="app-actions"><a className="button-like secondary-link" href={asked} target="_blank" rel="noopener noreferrer"
-        onClick={() => ask(null)}>Open</a>
-        <button type="button" className="quiet small-button" onClick={() => ask(null)}>Cancel</button></div>
+    {copyStatus && <p className="muted file-preview-note" role="status">{copyStatus}</p>}
+    {notice && <div className="page-publish" role="group"
+      aria-label={notice.kind === 'blocked' ? 'Blocked dashboard link' : 'Open a link from this page'}>
+      <p className="small">{notice.reason}</p>
+      {notice.href && <code className="security-code app-link">{notice.href}</code>}
+      <div className="app-actions">
+        {(notice.kind === 'popup-blocked' || notice.kind === 'confirm') && notice.href &&
+          <a className="button-like secondary-link" href={notice.href} target="_blank" rel="noopener noreferrer"
+            onClick={() => showNotice(null)}>Open in new tab</a>}
+        {notice.copyAllowed && notice.href && <CopyLink link={notice.href} className="secondary small-button"/>}
+        <button type="button" className="quiet small-button" onClick={() => showNotice(null)}>Dismiss</button>
+      </div>
     </div>}
     {failure && <p className="muted file-preview-note" role="status">The page stopped with an error: {failure} Ask the agent to fix it, or open Source.</p>}
   </>;
