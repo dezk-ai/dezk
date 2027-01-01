@@ -161,7 +161,55 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
   const [copyStatus, setCopyStatus] = useState('');
   const noticeRef = useRef<LinkNotice | null>(null);
   const dataUrlsRef = useRef<Set<string>>(new Set());
+  const copyTimerRef = useRef(0);
+  const linkPolicy = useSyncExternalStore(subscribe, () => currentLinkPolicy);
   const showNotice = (next: LinkNotice | null) => { noticeRef.current = next; setNotice(next); };
+  useEffect(() => () => { window.clearTimeout(copyTimerRef.current); }, []);
+  useEffect(() => {
+    const active = noticeRef.current;
+    if (!active) return;
+    if (!active.href) { showNotice(null); return; }
+    const latest = evaluatePageLink(active.href, linkPolicy, dataUrlsRef.current);
+    if (active.kind === 'confirm') {
+      if (latest.action === 'blocked' || !latest.href) {
+        showNotice({kind: 'blocked', href: latest.href, reason: latest.reason, copyAllowed: latest.copyAllowed});
+      } else {
+        showNotice({...active, href: latest.href, copyAllowed: latest.copyAllowed,
+          reason: latest.action === 'confirm' ? latest.reason : active.reason});
+      }
+    } else if (active.kind === 'copy') {
+      if (!latest.href || !latest.copyAllowed) {
+        showNotice({kind: 'blocked', href: latest.href, reason: latest.reason, copyAllowed: false});
+      }
+    } else if (latest.action !== 'blocked') {
+      showNotice(null);
+    } else {
+      showNotice({kind: 'blocked', href: latest.href, reason: latest.reason, copyAllowed: latest.copyAllowed});
+    }
+  }, [linkPolicy]);
+  const copyNoticeLink = (href: string) => {
+    const latest = evaluatePageLink(href, currentLinkPolicy, dataUrlsRef.current);
+    if (!latest.href || !latest.copyAllowed) {
+      showNotice({kind: 'blocked', href: latest.href, reason: latest.reason, copyAllowed: false});
+      return;
+    }
+    const target = latest.href;
+    if (!navigator.clipboard?.writeText) {
+      setCopyStatus('Copy failed.');
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopyStatus(''), 1500);
+      return;
+    }
+    void navigator.clipboard.writeText(target).then(() => {
+      setCopyStatus('Link copied.');
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopyStatus(''), 1500);
+    }).catch(() => {
+      setCopyStatus('Copy failed.');
+      window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopyStatus(''), 1500);
+    });
+  };
   useEffect(() => {
     const frame = ref.current!;
     let loads = 0, sent = false, copyTimer = 0;
@@ -278,8 +326,17 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
       <div className="app-actions">
         {notice.kind === 'confirm' && notice.href &&
           <a className="button-like secondary-link" href={notice.href} target="_blank" rel="noopener noreferrer"
-            onClick={() => showNotice(null)}>Open in new tab</a>}
-        {notice.copyAllowed && notice.href && <CopyLink link={notice.href} className="secondary small-button"/>}
+            onClick={event => {
+              const latest = evaluatePageLink(notice.href!, currentLinkPolicy, dataUrlsRef.current);
+              if (latest.action === 'blocked' || !latest.href) {
+                event.preventDefault();
+                showNotice({kind: 'blocked', href: latest.href, reason: latest.reason, copyAllowed: latest.copyAllowed});
+                return;
+              }
+              showNotice(null);
+            }}>Open in new tab</a>}
+        {notice.copyAllowed && notice.href &&
+          <button type="button" className="secondary small-button" onClick={() => copyNoticeLink(notice.href!)}>Copy link</button>}
         <button type="button" className="quiet small-button" onClick={() => showNotice(null)}>Dismiss</button>
       </div>
     </div>}

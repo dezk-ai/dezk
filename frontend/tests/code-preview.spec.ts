@@ -1150,7 +1150,26 @@ test('a page that leaves its frame is closed, and a company with pages off sees 
   await frame.getByRole('button', {name: 'Report'}).click();
   const reportConfirm = sources.getByRole('group', {name: 'Open a link from this page'});
   await expect(reportConfirm.locator('code')).toHaveText('https://example.test/report?id=7');
-  await reportConfirm.getByRole('button', {name: 'Dismiss'}).click();
+  // Refreshing the company link policy immediately re-evaluates the pending confirmation banner.
+  await page.evaluate(() => (window as any).PlatformChatView.setPageLinkPolicy({
+    mode: 'allowlist',
+    allow: ['git.example.test'],
+    deny: ['example.test', 'denied.example.test'],
+    copy_allowed: true,
+    reason: '',
+  }));
+  const reevaluated = sources.getByRole('group', {name: 'Blocked dashboard link'});
+  await expect(reevaluated).toContainText('Your company security policy blocks example.test.');
+  await expect(reevaluated.getByRole('link', {name: 'Open in new tab'})).toHaveCount(0);
+  await expect(reevaluated.getByRole('button', {name: 'Copy link'})).toHaveCount(0);
+  await reevaluated.getByRole('button', {name: 'Dismiss'}).click();
+  await page.evaluate(() => (window as any).PlatformChatView.setPageLinkPolicy({
+    mode: 'allowlist',
+    allow: ['example.test', 'git.example.test'],
+    deny: ['denied.example.test'],
+    copy_allowed: true,
+    reason: '',
+  }));
   // Allowlist miss explains why and offers Copy link when copy_allowed is true.
   await frame.getByRole('button', {name: 'Unlisted docs'}).click();
   const unlisted = sources.getByRole('group', {name: 'Blocked dashboard link'});
