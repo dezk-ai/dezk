@@ -626,7 +626,7 @@ The step has a limit of 20 seconds, and on any failure the file is shown as it i
 LibreOffice reports `#NAME?` for a function that it does not have, and the file keeps no result for that cell.
 
 Only a computer image with the label `file-show-results-v1` does this, and only its agents get the sentence that says so.
-No image has the label yet: the next image that holds these guest files adds it in `workspaces/image_features.py`.
+The Community root `ba53bd07eafa29af` is the first with the label (`workspaces/image_features.py`).
 The instructions also ask for all `file.show` calls in one step when there are several files.
 This amendment does not calculate `.xls` or macro workbooks, and it does not replace a stored result that is out of date.
 

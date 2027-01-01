@@ -32,7 +32,7 @@
   "guest/desktop/xdg/applications/terminal.desktop": "0ac842f4500ddad86568a43287277ada25e4996e48af73e01305a9f691902e03",
   "guest/hermes/__init__.py": "2773c7309ac31ef8e3c72a2eccef89c84180645f4ad72e749c97eb035fe9faa4",
   "guest/hermes/bootstrap.py": "18546bb5a48645da9dbd9c46f7971141bc9494b4c3912cad816cf25658922c5e",
-  "guest/hermes/bridge.py": "c0647e48a959819532ccdcbfc3fa8d2f075efc73d33ff0cd16fcb4261baf35dd",
+  "guest/hermes/bridge.py": "56ecc59707a13b61805549cd85c5afe5ee731319d1c33bfba061d31c78901b61",
   "guest/hermes/catalog.py": "0b9d71ff8b8604dc606fe241bd7aaebbaca49d130c8fbaec06ae3f625db69da3",
   "guest/hermes/clarification.py": "28fafd6ee0c6a21cb0d9f8e118725e11ec9ac8521d67b50ae50d0a524e1285a7",
   "guest/hermes/company_plugins.py": "453f84060554556ddc5f6adaf48873534116bc197aec37345a42b475840c2983",
@@ -46,7 +46,7 @@
   "guest/hermes/observations.py": "4982ecde951fca2b893a0fba1dc1defad3084d346653be78b0432c543f8aa225",
   "guest/hermes/planning.py": "efb795ffc517c7ba184b240f4f6345b144a7a39d10c4797a50a6428973792271",
   "guest/hermes/project_context.py": "69f40f1d28cc38e32b6e10752ad0ead6a6bbf6d8ea915bd672f00d6ff7cc5808",
-  "guest/hermes/protocol.py": "c4037ce168e039bf24cff09cfcfe1220a3b653b7b4041527566bb77c8eb5eb77",
+  "guest/hermes/protocol.py": "ceb40c0ec3b374cdefa641f33373ac5695feb44ad4498b8d7e42de9ce3060c3a",
   "guest/hermes/room_skills.py": "13ca6de994f801e1fd894342c07c4151d8133923b73abb0720d78f3f8d54347c",
   "guest/hermes/seams.py": "3bf7d2ed07198062f99250277b3ca56c4d8ba8665fe05497b5239752583ad99f",
   "guest/hermes/security_guidance.py": "6ebf88b128bb4c85e36c83af0b66bfe6c66f27f44345005a442135dfa5485b86",
@@ -62,10 +62,10 @@
   "guest/hermes/workspace_images.py": "8c5febf6ef481ff68a6d40528abcc6dd80043a772e686d592308792ec82f0178",
   "guest/hermes/workspace_notes.py": "583f28d498d62140b58f9bef9d7fd61e225781b0da6dbbe2eb061198a9b1baa9",
   "guest/workspace-files.service": "51b5e0f1e33cbc9b43c0fef470150bd5f88ac6067c3d101f614d3bde063dd30e",
-  "guest/workspace_files.py": "496e9a0361d22b6bdf418f964c47215cac8662f6764b5512669fa23efc62f863",
+  "guest/workspace_files.py": "b183855aa7776522ee58e4244830865f750d7e16bb2f3f11fbd2a887f91fe7aa",
   "workspaces/browser_download_capacity_contract.py": "c1ff7f088c517fb841c138b54a2d96413a71d5219f7a10bff69d01ae5d654d78"
  },
  "kernel_sha256": "dd1bc4d08d945806d4082ce0a39ec3e977c3de38338d8c7a159d56e022825bf9",
  "kernel_version": "6.18.69",
- "root_sha256": "9bac830ae62cb98febaaad88a8541d44db9718f370b55562135856e81cf8d633"
+ "root_sha256": "ba53bd07eafa29af1a7cc4ccda408b3160e1b8613a464c486fc9fac5fa3e7667"
 }

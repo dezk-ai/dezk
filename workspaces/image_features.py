@@ -95,6 +95,8 @@ COMMUNITY_ROOTS = {
     '60dc42c6e1c8de45': ('435b31a6969e7013', ()),
     # Weekly package refresh of 2026-12-31 (Ubuntu snapshot 20261231T000000Z), kernel 6.18.69, and 3 guest files.
     '9bac830ae62cb98f': ('60dc42c6e1c8de45', ()),
+    # The guest files of 2027-01-01: the computer stores the formula results of a shown Excel file. Same packages.
+    'ba53bd07eafa29af': ('9bac830ae62cb98f', ('file-show-results-v1',)),
 }
 
 
