@@ -3471,7 +3471,7 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         self.model.append(grant, 0, 'Stopped answer')
         content = self.services['content']
         self.assertEqual(content.maintain(self.now), 0)
-        # A write under a later grant moves the deadline, so a long turn that still writes stays open.
+        # One model call can write nothing for longer than the margin after its grant; the turn stays open.
         store = self.current_conversations(self.owner['tenant'], authorize=lambda *args: False,
                                            resolve_key=lambda *args: None)
         self.addCleanup(store.close)
@@ -3479,25 +3479,19 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         def write():
             with store.transaction():
                 return 1
-        later = dict(grant, expires_at=grant['expires_at'] + 200)
-        self.delivery_broker.record(later, 'conversation.alignment', 1, 1, 'a' * 64, ledger=store, effect=write)
-        self.assertEqual(content.maintain(grant['expires_at'] + TURN_CLOSE_MARGIN + 61), 0)
-        # A round read under a later grant moves it too, as a delegated child's rounds write nothing.
-        # A turn with no reservation gets none from a read.
-        latest = dict(grant, expires_at=grant['expires_at'] + 400)
-        self.delivery_broker.keep_open(latest)
-        self.delivery_broker.keep_open(dict(latest, message=str(uuid4())))
-        self.assertEqual(len(self.delivery_policy.records.turns), 1)
-        self.assertEqual(content.maintain(later['expires_at'] + TURN_CLOSE_MARGIN + 61), 0)
-        later = latest
-        self.assertEqual(content.maintain(later['expires_at'] + TURN_CLOSE_MARGIN + 61), 1)
+        silent = grant['expires_at'] + TURN_CLOSE_MARGIN + 61
+        self.assertLess(silent, grant['run_deadline'] + TURN_CLOSE_MARGIN)
+        self.assertEqual(content.maintain(silent), 0)
+        self.delivery_broker.record(grant, 'conversation.alignment', 1, 1, 'a' * 64, ledger=store, effect=write)
+        ended = grant['run_deadline'] + TURN_CLOSE_MARGIN + 61
+        self.assertEqual(content.maintain(ended), 1)
         (row,) = self.delivery_rows.values()
         self.assertEqual(row['outcome'], 'unknown')
         self.assertEqual(sorted((entry['operation'], entry['outcome']) for entry in self.stored_entries(grant)),
                          [('conversation.alignment', 'confirmed'), ('conversation.append', 'confirmed')])
         self.assertEqual(row['entries'], self.audited_entries(grant, row))
         self.assertIsNotNone(next(iter(self.delivery_policy.records.turns.values()))['closed'])
-        self.assertEqual(content.maintain(later['expires_at'] + TURN_CLOSE_MARGIN + 200), 0)
+        self.assertEqual(content.maintain(ended + 200), 0)
 
     def test_delivery_crash_after_write_replays_without_duplicate_chunk(self):
         grant = self.model.authorize(self.model)
@@ -4256,10 +4250,6 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
                 watch.object(ConversationStore, 'chunks', autospec=True, side_effect=ConversationStore.chunks) as pieces:
             narrow = self.model.agent_round(grant)
         self.assertEqual((earlier.call_count, pieces.call_count), (0, 0))
-        # Each round read keeps the turn open, as a delegated child's rounds write nothing.
-        with watch.object(self.delivery_broker, 'keep_open', side_effect=self.delivery_broker.keep_open) as kept:
-            self.model.agent_round(grant)
-        self.assertEqual(kept.call_count, 1)
         # Owner, 2026-11-13: a later round uses the turn's skill rows, until a skill write commits.
         skills = self.services['content'].content.skills
         with watch.object(skills.records, 'operation', side_effect=skills.records.operation) as skill_reads:

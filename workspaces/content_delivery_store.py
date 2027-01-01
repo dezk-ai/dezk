@@ -52,11 +52,6 @@ class DeliveryPolicyQueries(DeliveryQueries):
                     'VALUES(?,?,?,?,?,?) ON CONFLICT (request) DO NOTHING',
                     (request,tenant,event,budget,expires_at,recorded_at), write=True)
 
-    def turn_extend(self, request, expires_at):
-        # A long turn's later grants move its deadline, so maintenance does not close it while it writes.
-        self._query('UPDATE '+self._table('delivery_turns')+' SET expires_at=? WHERE request=? AND closed IS NULL '
-                    'AND expires_at<?', (expires_at,request,expires_at), write=True)
-
     def turn_close(self, request, closed):
         self._query('UPDATE '+self._table('delivery_turns')+' SET closed=? WHERE request=? AND closed IS NULL',
                     (closed,request), write=True)

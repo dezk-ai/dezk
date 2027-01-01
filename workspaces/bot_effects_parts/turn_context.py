@@ -676,9 +676,6 @@ class TurnContextMixin:
         # The turn's start row is read with its records: a turn with no agent.context refuses.
         # Only the records from ``start`` on, which the model worker does not hold.
         total, records = store.agent_records_after(owner['subject'], conversation, message, round_start)
-        if self.delivery_broker is not None:
-            # Each round keeps the turn open; a delegated child's rounds write nothing here.
-            self.delivery_broker.keep_open(grant)
         read_only = turn.get('origin') in be.READ_ONLY_ORIGINS
         return be.bounded_agent_context({
             'host_clock': be.host_clock_checked(self.clock_text(
