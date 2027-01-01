@@ -45,7 +45,7 @@ export function pageLink(value: unknown): string | null {
 const MIN_HEIGHT = 160, MAX_HEIGHT = 2400, START_HEIGHT = 480;
 
 type Kept = {title?: string; source: string; data: Record<string, unknown>; module: string; runtime: number};
-type LinkNotice = {kind: 'popup-blocked' | 'confirm' | 'blocked'; href: string | null; reason: string; copyAllowed: boolean};
+type LinkNotice = {kind: 'confirm' | 'blocked' | 'copy'; href: string | null; reason: string; copyAllowed: boolean};
 
 let allowed = false, publishing = false, reachSnapshot: unknown = null, fileSharing = false;
 let currentLinkPolicy: PageLinkPolicy = DEFAULT_LINK_POLICY;
@@ -193,16 +193,8 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
         const decision = evaluatePageLink(data.href, currentLinkPolicy, dataUrlsRef.current);
         if (decision.action === 'open' && decision.href) {
           if (activation === true) {
-            const opened = window.open(decision.href, '_blank', 'noopener,noreferrer');
-            if (opened) { showNotice(null); return; }
-            if (!noticeRef.current) {
-              showNotice({
-                kind: 'popup-blocked',
-                href: decision.href,
-                reason: 'Your browser blocked opening this link in a new tab.',
-                copyAllowed: decision.copyAllowed,
-              });
-            }
+            // HTML spec mandates window.open(..., 'noopener,noreferrer') returns null even on success.
+            window.open(decision.href, '_blank', 'noopener,noreferrer');
             return;
           }
           if (!noticeRef.current) {
@@ -226,26 +218,32 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
           showNotice({kind: 'blocked', href: decision.href, reason: decision.reason, copyAllowed: decision.copyAllowed});
         }
       } else if (data?.type === 'page-copy') {
-        if (hasUserActivation() !== true || document.activeElement !== frame) return;
+        const activation = hasUserActivation();
+        if (activation === false || document.activeElement !== frame) return;
         const decision = evaluatePageLink(data.href, currentLinkPolicy, dataUrlsRef.current);
         if (decision.href && decision.copyAllowed) {
           const target = decision.href;
+          if (activation === null) {
+            if (!noticeRef.current) {
+              showNotice({kind: 'copy', href: target, reason: 'Copy this link below:', copyAllowed: true});
+            }
+            return;
+          }
           if (!navigator.clipboard?.writeText) {
             if (!noticeRef.current) {
-              showNotice({kind: 'blocked', href: target, reason: 'Clipboard access is unavailable. Copy this link manually:', copyAllowed: true});
+              showNotice({kind: 'copy', href: target, reason: 'Clipboard access is unavailable. Copy this link manually:', copyAllowed: true});
             }
             return;
           }
           void navigator.clipboard.writeText(target).then(() => {
             frame.contentWindow?.postMessage({type: 'page-copy-result', href: target, ok: true}, '*');
-            showNotice(null);
             setCopyStatus('Link copied.');
             window.clearTimeout(copyTimer);
             copyTimer = window.setTimeout(() => setCopyStatus(''), 1500);
           }).catch(() => {
             frame.contentWindow?.postMessage({type: 'page-copy-result', href: target, ok: false}, '*');
             if (!noticeRef.current) {
-              showNotice({kind: 'blocked', href: target, reason: 'Could not copy automatically. Copy this link manually:', copyAllowed: true});
+              showNotice({kind: 'copy', href: target, reason: 'Could not copy automatically. Copy this link manually:', copyAllowed: true});
             }
           });
         } else if (!noticeRef.current) {
@@ -274,11 +272,11 @@ function PageFrame({src = FRAME, init, className = 'page-frame', sized = true, t
       allow="" style={sized ? {height} : undefined}/>
     {copyStatus && <p className="muted file-preview-note" role="status">{copyStatus}</p>}
     {notice && <div className="page-publish" role="group"
-      aria-label={notice.kind === 'blocked' ? 'Blocked dashboard link' : 'Open a link from this page'}>
+      aria-label={notice.kind === 'blocked' ? 'Blocked dashboard link' : notice.kind === 'copy' ? 'Copy a link from this page' : 'Open a link from this page'}>
       <p className="small">{notice.reason}</p>
       {notice.href && <code className="security-code app-link">{notice.href}</code>}
       <div className="app-actions">
-        {(notice.kind === 'popup-blocked' || notice.kind === 'confirm') && notice.href &&
+        {notice.kind === 'confirm' && notice.href &&
           <a className="button-like secondary-link" href={notice.href} target="_blank" rel="noopener noreferrer"
             onClick={() => showNotice(null)}>Open in new tab</a>}
         {notice.copyAllowed && notice.href && <CopyLink link={notice.href} className="secondary small-button"/>}

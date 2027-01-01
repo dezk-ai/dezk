@@ -3,7 +3,7 @@ name: dezk-help
 description: "Member help for Dezk: agents, models, chats, files, skills, routines, connections, shared computers and invitations. Use first for everyday Dezk questions."
 license: MIT
 metadata:
-  version: "1.8.17"
+  version: "1.8.18"
   author: Dezk
   dezk:
     edition: open

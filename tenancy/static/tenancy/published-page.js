@@ -409,24 +409,38 @@
   var LINK_LIMIT = 2048;
   var CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
   var IPV4_LIKE = /^(?:\d{1,3}|0x[0-9a-f]+)(?:\.(?:\d{1,3}|0x[0-9a-f]+)){0,3}$/i;
-  var rawPolicy = page.links && typeof page.links === 'object' ? page.links : null;
+  var DEFAULT_LINK_POLICY = {mode: 'blocked', allow: [], deny: [], copy_allowed: false, reason: 'External links are blocked by your company policy.'};
+  function isStringArray(items) {
+    if (!Array.isArray(items)) return false;
+    for (var i = 0; i < items.length; i++) {
+      if (typeof items[i] !== 'string') return false;
+    }
+    return true;
+  }
   function normalizeList(items) {
-    if (!Array.isArray(items)) return [];
     var out = [];
     for (var i = 0; i < items.length; i++) {
-      if (typeof items[i] !== 'string') continue;
       var cleaned = items[i].trim().toLowerCase().replace(/\.+$/, '');
       if (cleaned) out.push(cleaned);
     }
     return out;
   }
-  var linkPolicy = rawPolicy ? {
-    mode: rawPolicy.mode === 'allow-all' || rawPolicy.mode === 'allowlist' || rawPolicy.mode === 'confirm' || rawPolicy.mode === 'blocked' ? rawPolicy.mode : 'blocked',
-    allow: normalizeList(rawPolicy.allow),
-    deny: normalizeList(rawPolicy.deny),
-    copy_allowed: rawPolicy.mode !== 'blocked' && rawPolicy.copy_allowed !== false,
-    reason: typeof rawPolicy.reason === 'string' ? rawPolicy.reason.slice(0, 300) : ''
-  } : {mode: 'blocked', allow: [], deny: [], copy_allowed: false, reason: 'External links are blocked by your company policy.'};
+  function normalizeLinkPolicy(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return DEFAULT_LINK_POLICY;
+    if (raw.mode !== 'allow-all' && raw.mode !== 'allowlist' && raw.mode !== 'confirm' && raw.mode !== 'blocked') {
+      return DEFAULT_LINK_POLICY;
+    }
+    if (!isStringArray(raw.allow) || !isStringArray(raw.deny)) return DEFAULT_LINK_POLICY;
+    if (typeof raw.copy_allowed !== 'boolean' || typeof raw.reason !== 'string') return DEFAULT_LINK_POLICY;
+    return {
+      mode: raw.mode,
+      allow: normalizeList(raw.allow),
+      deny: normalizeList(raw.deny),
+      copy_allowed: raw.mode === 'blocked' ? false : raw.copy_allowed,
+      reason: raw.reason.slice(0, 300)
+    };
+  }
+  var linkPolicy = normalizeLinkPolicy(page.links);
   function hostMatches(hostname, pattern) {
     var host = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '');
     var pat = String(pattern || '').trim().toLowerCase().replace(/\.+$/, '');
@@ -539,7 +553,7 @@
     var box = document.createElement('div');
     box.className = 'published-link-banner';
     box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', kind === 'blocked' ? 'Blocked dashboard link' : 'Open a link from this page');
+    box.setAttribute('aria-label', kind === 'blocked' ? 'Blocked dashboard link' : kind === 'copy' ? 'Copy a link from this page' : 'Open a link from this page');
     var p = document.createElement('p');
     p.className = 'note';
     p.textContent = reason;
@@ -552,7 +566,7 @@
     }
     var actions = document.createElement('div');
     actions.className = 'published-link-actions';
-    if ((kind === 'popup-blocked' || kind === 'confirm') && href) {
+    if (kind === 'confirm' && href) {
       var open = document.createElement('a');
       open.className = 'published-print';
       open.href = href;
@@ -616,9 +630,8 @@
       var decision = evaluateLink(data.href);
       if (decision.action === 'open' && decision.href) {
         if (active === true) {
-          var opened = window.open(decision.href, '_blank', 'noopener,noreferrer');
-          if (opened) { clearLinkBanner(); return; }
-          showLinkBanner('popup-blocked', decision.href, 'Your browser blocked opening this link in a new tab.', decision.copyAllowed);
+          // HTML spec mandates window.open(..., 'noopener,noreferrer') returns null even on success.
+          window.open(decision.href, '_blank', 'noopener,noreferrer');
           return;
         }
         showLinkBanner('confirm', decision.href, 'This page asks to open this address in a new tab:', decision.copyAllowed);
@@ -628,21 +641,25 @@
         showLinkBanner('blocked', decision.href, decision.reason, decision.copyAllowed);
       }
     } else if (data.type === 'page-copy') {
-      if (activationState() !== true || document.activeElement !== frame) return;
+      var copyActive = activationState();
+      if (copyActive === false || document.activeElement !== frame) return;
       var copyDecision = evaluateLink(data.href);
       if (copyDecision.href && copyDecision.copyAllowed) {
+        if (copyActive === null) {
+          showLinkBanner('copy', copyDecision.href, 'Copy this link below:', true);
+          return;
+        }
         if (!navigator.clipboard || !navigator.clipboard.writeText) {
-          showLinkBanner('blocked', copyDecision.href, 'Clipboard access is unavailable. Copy this link manually:', true);
+          showLinkBanner('copy', copyDecision.href, 'Clipboard access is unavailable. Copy this link manually:', true);
           return;
         }
         navigator.clipboard.writeText(copyDecision.href).then(function () {
-          frame.contentWindow.postMessage({type: 'page-copy-result', href: copyDecision.href, ok: true}, '*');
-          clearLinkBanner();
+          if (!closed && frame.contentWindow) frame.contentWindow.postMessage({type: 'page-copy-result', href: copyDecision.href, ok: true}, '*');
           status.textContent = 'Link copied.';
           window.setTimeout(function () { if (status.textContent === 'Link copied.') status.textContent = ''; }, 1500);
         }).catch(function () {
-          frame.contentWindow.postMessage({type: 'page-copy-result', href: copyDecision.href, ok: false}, '*');
-          showLinkBanner('blocked', copyDecision.href, 'Could not copy automatically. Copy this link manually:', true);
+          if (!closed && frame.contentWindow) frame.contentWindow.postMessage({type: 'page-copy-result', href: copyDecision.href, ok: false}, '*');
+          showLinkBanner('copy', copyDecision.href, 'Could not copy automatically. Copy this link manually:', true);
         });
       } else {
         showLinkBanner('blocked', copyDecision.href, copyDecision.reason, false);

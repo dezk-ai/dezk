@@ -37,21 +37,29 @@ const MAX_DATA_NODES = 50_000;
 const MAX_DATA_URLS = 5_000;
 
 export function normalizePageLinkPolicy(value: unknown): PageLinkPolicy {
-  if (!value || typeof value !== 'object') return DEFAULT_LINK_POLICY;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_LINK_POLICY;
   const raw = value as Record<string, unknown>;
-  const mode = raw.mode === 'allow-all' || raw.mode === 'allowlist' || raw.mode === 'confirm' || raw.mode === 'blocked'
-    ? raw.mode
-    : 'blocked';
-  const toList = (items: unknown) => Array.isArray(items)
-    ? items.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-      .map(item => item.trim().toLowerCase().replace(/\.+$/, ''))
-    : [];
+  if (raw.mode !== 'allow-all' && raw.mode !== 'allowlist' && raw.mode !== 'confirm' && raw.mode !== 'blocked') {
+    return DEFAULT_LINK_POLICY;
+  }
+  if (!Array.isArray(raw.allow) || !raw.allow.every((item): item is string => typeof item === 'string')) {
+    return DEFAULT_LINK_POLICY;
+  }
+  if (!Array.isArray(raw.deny) || !raw.deny.every((item): item is string => typeof item === 'string')) {
+    return DEFAULT_LINK_POLICY;
+  }
+  if (typeof raw.copy_allowed !== 'boolean' || typeof raw.reason !== 'string') {
+    return DEFAULT_LINK_POLICY;
+  }
+  const cleanList = (items: string[]) => items
+    .map(item => item.trim().toLowerCase().replace(/\.+$/, ''))
+    .filter(item => item.length > 0);
   return {
-    mode,
-    allow: toList(raw.allow),
-    deny: toList(raw.deny),
-    copy_allowed: mode !== 'blocked' && raw.copy_allowed !== false,
-    reason: typeof raw.reason === 'string' ? raw.reason.slice(0, 300) : '',
+    mode: raw.mode,
+    allow: cleanList(raw.allow),
+    deny: cleanList(raw.deny),
+    copy_allowed: raw.mode === 'blocked' ? false : raw.copy_allowed,
+    reason: raw.reason.slice(0, 300),
   };
 }
 

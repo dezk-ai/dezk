@@ -462,9 +462,11 @@ The frame keeps `sandbox="allow-scripts"` and never opens addresses directly.
    Anonymous published pages (`/p/<id>/`) use `confirm` or `blocked` mode and never include internal company allow or deny host lists.
    A missing or malformed link policy fails closed (`blocked`, `copy_allowed=False`).
 4. Direct one-click `window.open(href, '_blank', 'noopener,noreferrer')` applies only when the URL appears verbatim in the page's static `data` snapshot and its host is on the explicit `allow` list.
-   Other permitted URLs (including non-allowlisted hosts under `allow-all`, dynamically constructed URLs, and anonymous published-page links), popup blocks, or browsers without user activation show an explicit confirmation banner with the full address, Open in new tab, Copy link (where allowed), and Dismiss.
-5. When blocked, the parent explains why and offers Copy link only when policy allows copying (yes for popup-blocked, confirm, and allowlist misses where `copy_allowed=True`; no for invalid addresses, explicit denies, and `blocked` mode).
-   An existing banner stays in place until dismissed, including across failed `page-copy` messages.
+   The parent does not infer popup blocking from the return value, because `noopener` always returns `null`.
+   Other permitted URLs (including non-allowlisted hosts under `allow-all`, dynamically constructed URLs, and anonymous published-page links) or browsers without user activation show an explicit confirmation banner with the full address, Open in new tab, Copy link (where allowed), and Dismiss.
+5. When blocked, the parent explains why and offers Copy link only when policy allows copying (yes for confirm and allowlist misses where `copy_allowed=True`; no for invalid addresses, explicit denies, and `blocked` mode).
+   When a browser lacks user activation or clipboard access for `page-copy`, the parent shows a Copy link fallback banner.
+   An existing banner stays in place until dismissed, including across successful and failed `page-copy` messages.
 
 The frame sandbox is a browser control.
 The parent activation check, URL validation, and company link policy check are application guards, not operating-system boundaries.
