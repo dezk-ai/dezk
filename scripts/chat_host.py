@@ -20,7 +20,7 @@ from uuid import UUID, uuid4, uuid5
 from contextlib import closing, contextmanager
 
 from control_plane import dezk_env
-from workspaces.bot_dispatch import BotDispatcher, BOT_IDLE_SECONDS, BOT_SESSION_SECONDS, RUN_SECONDS
+from workspaces.bot_dispatch import BotDispatcher, BOT_IDLE_SECONDS, BOT_SESSION_SECONDS
 from workspaces.computer_density import GREEN, YELLOW, ORANGE, RED, NAMES
 
 WAKE_CHECK_SECONDS = 5
@@ -48,7 +48,7 @@ from workspaces.dispatch_queue import BOT_CONTEXT_FIELDS, STARTUP_CAPACITY, Reti
 from workspaces.controller_selection import admission_records
 from workspaces.errors import ProviderDenied, StartupCapacityUnavailable
 from workspaces.model_broker import round_timing_checked
-from workspaces.model_protocol import run_seconds_checked
+from workspaces.model_protocol import DEFAULT_RUN_SECONDS, MIN_RUN_SECONDS, run_seconds_checked
 from workspaces.chat_phase_timing import PhaseTimeline
 
 
@@ -521,9 +521,9 @@ class ChatHost:
         if session.get('tools', signature) != signature:
             return False
         if session.get('policy_deadline') is not None and (
-                session['policy_deadline'] - time.monotonic() < RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
+                session['policy_deadline'] - time.monotonic() < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
             return False
-        if session['started'] + BOT_SESSION_SECONDS - time.monotonic() < RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS:
+        if session['started'] + BOT_SESSION_SECONDS - time.monotonic() < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS:
             return False
         return not self.network_fenced(state)
 
@@ -1440,15 +1440,15 @@ class ChatHost:
         if joined and self.session.get('tools', signature) != signature:
             stale = 'tools-changed'
         elif joined and self.session.get('policy_deadline') is not None and (
-                self.session['policy_deadline'] - time.monotonic() < RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
-            # The generation's pinned hostname policy expires before a full turn
-            # could finish; the supervisor would fence it mid-turn (four turns
+                self.session['policy_deadline'] - time.monotonic() < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
+            # The generation's pinned hostname policy expires before the shortest
+            # run could finish; the supervisor would fence it mid-turn (four turns
             # died that way on 2026-09-18, each exactly ten minutes after its
             # session started).
             stale = 'policy-expiry'
         elif joined and (
                 self.session['started'] + BOT_SESSION_SECONDS - time.monotonic()
-                < RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
+                < MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS):
             # A turn that joins a held session near its 4-hour bound
             # would inherit only the remaining seconds; end the session and
             # boot a fresh generation instead.
@@ -1534,13 +1534,13 @@ class ChatHost:
                                                 job_deadline(job, job['paused']) - time.time())))
         reader = getattr(self.model, 'turn_run_seconds', None)
         if not callable(reader):
-            return RUN_SECONDS
+            return DEFAULT_RUN_SECONDS
         try:
             return run_seconds_checked(reader(claim['owner']))
         except (ProviderDenied, OSError, KeyError, TypeError, ValueError) as exc:
             logging.getLogger(__name__).warning(
                 'Bot run seconds default: generation=%s reason=%s', claim.get('generation'), type(exc).__name__)
-            return RUN_SECONDS
+            return DEFAULT_RUN_SECONDS
 
     def turn_job(self, claim):
         """ADR 0316: the job record of the turn that ``claim`` serves, or None. The claim's message is its turn."""
@@ -1654,12 +1654,12 @@ class ChatHost:
         # ``current``.
         window_cap = turn.window.get('window_deadline', turn.window['deadline']) - time.monotonic() - 1
         if (self.persistent and self.session is not None
-                and self.session.get('policy_deadline') is not None and run_seconds > RUN_SECONDS):
+                and self.session.get('policy_deadline') is not None and run_seconds > MIN_RUN_SECONDS):
             # A joined generation's pinned hostname policy bounds a longer run;
-            # prepare() already left it at least a default run.
+            # prepare() already left it at least the shortest run.
             run_seconds = min(run_seconds, max(
-                RUN_SECONDS, self.session['policy_deadline'] - time.monotonic() - POLICY_HOLD_MARGIN_SECONDS))
-        if run_seconds != RUN_SECONDS:
+                MIN_RUN_SECONDS, self.session['policy_deadline'] - time.monotonic() - POLICY_HOLD_MARGIN_SECONDS))
+        if run_seconds != DEFAULT_RUN_SECONDS:
             logging.getLogger(__name__).warning(
                 'Bot run seconds: generation=%s seconds=%.0f', state['generation'], run_seconds)
         # A barrier that begins between the fresh wait and the last consumer's

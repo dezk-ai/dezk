@@ -312,8 +312,8 @@ class FamilyRoundLimitBrokerTests(ModelBrokerV2Fixture):
 class FamilyRunTimeTests(TestCase):
     """ADR 0024 amendment 2026-10-04: a family chooses a turn's run time within 900 seconds."""
 
-    def test_the_run_time_is_optional_and_within_the_default_and_the_platform_maximum(self):
-        self.assertEqual(Presentation('f', 1).run_limit, 300)
+    def test_the_run_time_is_optional_and_within_the_platform_minimum_and_maximum(self):
+        self.assertEqual(Presentation('f', 1).run_limit, 900)
         for value in (300, 600, 900):
             self.assertEqual(Presentation('f', 1, run_seconds=value).run_limit, value)
         for value in (0, 299, 901, True, 600.0, '600'):

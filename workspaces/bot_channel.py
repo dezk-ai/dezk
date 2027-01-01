@@ -59,12 +59,12 @@ def _called_tool(value):
     return None if wrapped is None else wrapped['name']
 
 
-# One guest turn may use the whole run: the default run deadline is 300 s
-# (ADR 0073, RUN_SECONDS in bot_dispatch) and the host fences the run at it.
+# One guest turn may use the whole run: the shortest run deadline is 300 s
+# (ADR 0073, MIN_RUN_SECONDS) and the host fences the run at it.
 # This bound stayed at 120 s after that change, so a six-round tool turn on a
 # provider with 20 s first-chunk latency died here with "Guest turn deadline
 # expired" after producing its result (curl_headers and stocks, 2026-09-19).
-# A run bound longer by its model family passes its own turn_seconds
+# A longer run passes its own turn_seconds
 # (ADR 0024 amendment 2026-10-04).
 # ADR 0262: while a turn waits for a guest, it checks its authority this often. A Cancel
 # fences the computer after 3 s (CANCEL_IN_PLACE_SECONDS), so this stays well under that.

@@ -1273,7 +1273,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # and a turn with less than a run's worth of policy life starts fresh.
         import time as clock
         from chat_host import POLICY_HOLD_MARGIN_SECONDS
-        from workspaces.bot_dispatch import RUN_SECONDS
+        from workspaces.model_protocol import MIN_RUN_SECONDS
         self.host.backend.hostname_egress = SimpleNamespace(
             policy_expiry=lambda state, now: int(clock.time()) + 600)
         self.assertEqual(self.prepare(), 1)
@@ -1300,7 +1300,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.host.store = SimpleNamespace(inspect=lambda owner: dict(self.state), stop=self.host.store.stop, boot=boot)
         self.host.adapter = SimpleNamespace(wait_prepared=Mock())
         self.assertEqual(self.prepare(), 1)
-        self.host.session['policy_deadline'] = clock.monotonic() + RUN_SECONDS
+        self.host.session['policy_deadline'] = clock.monotonic() + MIN_RUN_SECONDS
         with self.assertLogs('scripts.chat_host', level='WARNING') as logs, patch('workspaces.computer_host.guest_console_python'):
             generation = self.host.prepare({**self.claim, 'slot': str(uuid4())})
         self.assertIn('reason=policy-expiry', '\n'.join(logs.output))
@@ -1310,7 +1310,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         # a parallel turn or a session with other active turns still refuses instead of ending it.
         from workspaces.bot_dispatch import BOT_SESSION_SECONDS
         self.host.session['policy_deadline'] = None
-        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + RUN_SECONDS
+        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + MIN_RUN_SECONDS
         with self.assertRaisesRegex(ProviderDenied, 'other agents'):
             self.host.prepare({**self.claim, 'slot': str(uuid4()), 'channel_class': 'parallel'})
         self.assertEqual(self.host.session['generation'], 2)
@@ -1320,7 +1320,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         self.assertEqual((generation, booted), (3, [1, 2]))
         self.assertEqual(self.host.session['generation'], 3)
         # With enough session time left, a turn joins without rebooting.
-        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS + 30
+        self.host.session['started'] = clock.monotonic() - BOT_SESSION_SECONDS + MIN_RUN_SECONDS + POLICY_HOLD_MARGIN_SECONDS + 30
         with patch('workspaces.computer_host.guest_console_python'):
             self.assertEqual(self.host.prepare({**self.claim, 'slot': str(uuid4())}), 3)
         self.assertEqual(booted, [1, 2])
@@ -1384,14 +1384,14 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
     def test_launch_falls_back_to_the_default_run_time(self):
         self.prepare()
         # No reader: a model fixture that resolves no family.
-        self.assertAlmostEqual(self.launched_run_seconds(), 300, delta=2)
+        self.assertAlmostEqual(self.launched_run_seconds(), 900, delta=2)
         for answer in (ProviderDenied('Model selection unavailable.'), DiagnosticDenied('model-unavailable'),
                        OSError('registry socket'), 901, 299, True, 600.0):
             with self.subTest(answer=answer):
                 self.host.model.turn_run_seconds = Mock(side_effect=[answer] if isinstance(answer, Exception)
                                                         else None, return_value=answer)
                 with self.assertLogs('scripts.chat_host', level='WARNING') as logs:
-                    self.assertAlmostEqual(self.launched_run_seconds(), 300, delta=2)
+                    self.assertAlmostEqual(self.launched_run_seconds(), 900, delta=2)
                 self.assertIn('Bot run seconds default: generation=1', '\n'.join(logs.output))
 
     def test_a_longer_run_is_bounded_by_the_joined_generations_policy_life(self):
@@ -1401,7 +1401,7 @@ class BotSessionTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         from chat_host import POLICY_HOLD_MARGIN_SECONDS
         self.host.session['policy_deadline'] = time.monotonic() + 500
         self.assertAlmostEqual(self.launched_run_seconds(), 500 - POLICY_HOLD_MARGIN_SECONDS, delta=2)
-        # Never below the default run that prepare() already guaranteed.
+        # Never below the shortest run that prepare() already guaranteed.
         self.host.session['policy_deadline'] = time.monotonic() + 200
         self.assertAlmostEqual(self.launched_run_seconds(), 300, delta=2)
 

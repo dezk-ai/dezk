@@ -327,10 +327,10 @@ def endpoint_checked(value):
         raise ProviderDenied('Invalid model endpoint.')
     # ADR 0289: the administrator's round limit and run time, within the platform bounds, for a kind whose
     # profile has a family presentation.
-    from .model_protocol import DEFAULT_RUN_SECONDS, MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT
+    from .model_protocol import MAX_ROUNDS, MAX_RUN_SECONDS, MIN_ROUND_LIMIT, MIN_RUN_SECONDS
     rounds, seconds = value.get('rounds'), value.get('run_seconds')
     for name, number, low, high in (('rounds', rounds, MIN_ROUND_LIMIT, MAX_ROUNDS),
-                                    ('run_seconds', seconds, DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS)):
+                                    ('run_seconds', seconds, MIN_RUN_SECONDS, MAX_RUN_SECONDS)):
         if name in value and (type(number) is not int or not low <= number <= high or value['kind'] not in TURN_LIMIT_KINDS):
             raise ProviderDenied('Invalid model endpoint.')
     # ADR 0289: present only as False, when an administrator turned Strict tool rules off.

@@ -640,8 +640,8 @@ class AssistantAndPreloadMixin:
             message_content, label,
             plugins=plugins,
             catalog={'schema': 1, 'revision': self._catalog.revision},
-            run_seconds=min(mb.MAX_RUN_SECONDS, remaining) if remaining > mb.DEFAULT_RUN_SECONDS
-            else mb.DEFAULT_RUN_SECONDS,
+            run_seconds=min(mb.MAX_RUN_SECONDS, remaining) if remaining > mb.MIN_RUN_SECONDS
+            else mb.MIN_RUN_SECONDS,
             bot_memory=bot.get('memory') if isinstance(bot, dict) else None,
             # ADR 0263 slice 4: the guest's own MCP client reaches only the servers that are not remote.
             mcp_servers=self.guest_mcp_labels(),

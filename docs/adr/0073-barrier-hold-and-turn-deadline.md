@@ -8,6 +8,7 @@
 
 The product owner accepted this record because the barrier hold and the turn deadline are built.
 The deadline is 300 seconds by default and up to 900 seconds per model family under ADR 0024 (not in this repository).
+The amendment of 2027-01-01 below makes 900 seconds the default.
 Test 4 reads as "up to 300 seconds"; the 900-second maximum replaces that bound.
 An internal change decides which dispatch path keeps the hold.
 An internal issue will move `scripts/chat_host.py`.
@@ -66,6 +67,13 @@ Amended 2026-10-04 by the Per-family run time section of ADR 0024 (not in this r
 300 seconds is now the default.
 A model family may bind up to 900 seconds, and every grant check bounds the deadline by 900 seconds.
 A held session still ends for `policy-expiry` with less than a default run of policy life left.
+
+Amended 2027-01-01, product owner: the default is 900 seconds, which is also the maximum.
+A slow model could spend most of 300 seconds on one long step, and the host then lost the work of that step.
+300 seconds is now only the minimum (`MIN_RUN_SECONDS`): the lowest run time that an administrator or a model family can set.
+A family that sets its own run time keeps it.
+A held session still ends for `policy-expiry` with less than this minimum of policy life left, so a longer default restarts no computer earlier.
+A turn that no longer makes progress can now run for 900 seconds before the host ends it; a member can stop it at any time.
 
 ## Consequences
 
