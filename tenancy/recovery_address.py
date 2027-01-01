@@ -6,6 +6,7 @@ from workspaces.client_address import (
     TRUSTED_CLIENT_ADDRESS_HEADERS,
     edge_client_address,
     recovery_address,
+    request_peer_address,
     trusted_client_address_header,
 )
 
@@ -16,5 +17,6 @@ __all__ = (
     'TRUSTED_CLIENT_ADDRESS_HEADERS',
     'edge_client_address',
     'recovery_address',
+    'request_peer_address',
     'trusted_client_address_header',
 )

@@ -4,7 +4,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 from aiohttp import web
-from aiohttp import ClientSession
+from aiohttp import ClientSession, UnixConnector
 from aiohttp.test_utils import TestClient, TestServer
 
 from scripts.desktop_edge import mount_shell
@@ -104,6 +104,31 @@ class RecoveryEdgeTests(IsolatedAsyncioTestCase):
                     observed = await response.json()
                     self.assertNotIn('X-Dezk-Client-Address', observed)
                     self.assertNotIn('X-Dezk-Real-IP', observed)
+        # Over an AF_UNIX socket (request.remote == ''), the trusted front header and User-Agent still forward;
+        # without a trusted header, the Unix socket fails closed.
+        ua = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Chrome/132.0'
+        for trusted, expected_ip in (('X-Dezk-Real-IP', '198.51.100.7'), ('', None)):
+            unix_edge = web.Application()
+            mount_shell(unix_edge, str(self.upstream.make_url('/')), self.directory.name,
+                        trusted_client_header=trusted)
+            runner = web.AppRunner(unix_edge)
+            await runner.setup()
+            sock_path = f'{self.directory.name}/edge-{int(bool(trusted))}.sock'
+            site = web.UnixSite(runner, sock_path)
+            await site.start()
+            try:
+                async with ClientSession(connector=UnixConnector(sock_path)) as unix_client:
+                    async with unix_client.post('http://localhost/accounts/login/', headers={
+                        'X-Dezk-Real-IP': '198.51.100.7', 'X-Dezk-Client-Address': '198.51.100.99',
+                        'User-Agent': ua}) as response:
+                        observed = await response.json()
+                self.assertEqual(observed['User-Agent'], ua)
+                if expected_ip:
+                    self.assertEqual(observed['X-Dezk-Client-Address'], expected_ip)
+                else:
+                    self.assertNotIn('X-Dezk-Client-Address', observed)
+            finally:
+                await runner.cleanup()
 
     async def test_only_the_announcement_feed_receives_its_context_header(self):
         # ADR 0208: without this header the feed answers 409 and an open app never shows a banner.

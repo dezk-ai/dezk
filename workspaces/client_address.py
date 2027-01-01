@@ -5,6 +5,7 @@ sign-in limits count. A forged address can move a caller into the count of a
 different address; it never authenticates anyone.
 """
 from ipaddress import IPv6Address, ip_address
+import socket
 
 # The one header that the shell edge sets for every forwarded request.
 CLIENT_ADDRESS_HEADER = 'X-Dezk-Client-Address'
@@ -45,6 +46,23 @@ def trusted_client_address_header(value):
         raise ValueError(f'{CLIENT_ADDRESS_SETTING} must be unset or one of '
                          f'{sorted(TRUSTED_CLIENT_ADDRESS_HEADERS)}.')
     return value
+
+
+def request_peer_address(request):
+    """Return the socket peer IP, or ``'127.0.0.1'`` for a local AF_UNIX front-proxy socket.
+
+    On a Unix domain socket, aiohttp leaves ``request.remote`` empty. Treat only a
+    real ``AF_UNIX`` transport socket as loopback so ``edge_client_address`` consults
+    the install's trusted front header; any other missing peer fails closed to ``''``.
+    """
+    remote = getattr(request, 'remote', None) or ''
+    if remote:
+        return remote
+    transport = getattr(request, 'transport', None)
+    sock = transport.get_extra_info('socket') if transport is not None else None
+    if getattr(sock, 'family', None) == socket.AF_UNIX:
+        return '127.0.0.1'
+    return ''
 
 
 def edge_client_address(peer, headers, trusted_header):

@@ -18,7 +18,7 @@ from multidict import CIMultiDict
 from control_plane import dezk_env
 from control_plane.content_security import PERMISSIONS_POLICY, asset_name, asset_sharing
 from tenancy.recovery_address import (CLIENT_ADDRESS_HEADER, CLIENT_ADDRESS_SETTING, edge_client_address,
-                                      trusted_client_address_header)
+                                      request_peer_address, trusted_client_address_header)
 
 ANNOUNCEMENT_FEED_PATH = '/api/announcements'
 
@@ -150,7 +150,7 @@ def _caller_concurrency_key(request, trusted_client_header) -> str | None:
         return 's:' + hashlib.sha256(session_token.encode('utf-8')).hexdigest()[:32]
     if not trusted_client_header:
         return None
-    client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+    client = edge_client_address(request_peer_address(request), request.headers, trusted_client_header)
     return 'i:' + client if client else None
 
 
@@ -245,7 +245,7 @@ async def _edge_speech_post(django_url, path, request, payload, *, accept, limit
         headers['X-CSRFToken'] = request.headers['X-Page-CSRFToken']
     headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https', 'Content-Type': 'application/json',
                     'Accept': accept, SPEAK_HEADER: '1'})
-    client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+    client = edge_client_address(request_peer_address(request), request.headers, trusted_client_header)
     if client:
         headers[CLIENT_ADDRESS_HEADER] = client
     timeout = ClientTimeout(total=timeout_seconds, sock_connect=min(10, timeout_seconds), sock_read=timeout_seconds)
@@ -359,7 +359,8 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         vad_match = _VAD_ASSET_PATH.match(request.path)
         is_vad_asset = bool(vad_match and vad_match.group(1) in VAD_ASSET_RESPONSE_LIMITS)
         hashed_vad_request = is_vad_asset and 'm' in request.query
-        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept', 'Sec-Fetch-Dest')
+        allowed = ('Content-Type', 'Cookie', 'Origin', 'Referer', 'X-CSRFToken', 'Accept', 'Sec-Fetch-Dest',
+                   'User-Agent')
         if public_asset_path and not hashed_vad_request and request.method in ('GET', 'HEAD'):
             allowed += ('If-None-Match', 'If-Modified-Since')
         # A route of the part may read more request headers; no other path gets them.
@@ -375,7 +376,7 @@ def mount_shell(app, django_url, vendor_root, *, private_replica_header=False, t
         headers = {key: request.headers[key] for key in allowed if key in request.headers}
         headers.update({'Host': request.host, 'X-Forwarded-Proto': 'https'})
         # The allow list above drops any caller copy; the edge alone sets this value.
-        client = edge_client_address(request.remote or '', request.headers, trusted_client_header)
+        client = edge_client_address(request_peer_address(request), request.headers, trusted_client_header)
         if client:
             headers[CLIENT_ADDRESS_HEADER] = client
         # A part's download route streams an attachment; its probe returns bounded JSON, not an attachment.
