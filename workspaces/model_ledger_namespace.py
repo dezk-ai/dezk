@@ -15,7 +15,7 @@ from .model_ledger_schema_generated import COLUMNS
 from .operator_records import canonical,identifier
 from .transfer_operator_login import checked_operator_login
 
-TABLES={table:tuple(name for name,_,_ in columns if name not in ('store','position')) for table,columns in COLUMNS.items() if table in ('budget','calls','round_turns','rounds','round_tool_reviews','browser_call_attempts','performance_outbox')}
+TABLES={table:tuple(name for name,_,_ in columns if name not in ('store','position')) for table,columns in COLUMNS.items() if table in ('budget','calls','round_turns','round_declarations','rounds','round_tool_reviews','browser_call_attempts','performance_outbox')}
 
 
 def namespace_for_run(anchor,owner,run):

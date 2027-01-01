@@ -247,15 +247,79 @@ class ModelRoundLedgerTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, T
         request = self.request(1, tools=[declaration], segment=[
             {'role': 'user', 'content': 'first'},
             {'role': 'assistant', 'content': 'second'}])
-        accepted = self.reserve(request)
+        audit_event = str(uuid4())
+        accepted = self.reserve(request, audit_event=audit_event)
+        round_cols = {col[0] for col in self.ledger_db.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema='model_ledger' AND table_name='rounds'").fetchall()}
+        self.assertNotIn('declarations', round_cols)
+        self.assertIn('declarations_digest', round_cols)
         row = self.ledger_db.execute(
-            '''SELECT transcript_start,transcript_end,declarations,
-                      declarations_digest FROM rounds''').fetchone()
+            '''SELECT r.transcript_start,r.transcript_end,d.declarations,
+                      r.declarations_digest FROM rounds r
+               JOIN round_declarations d
+                 ON d.store=r.store AND d.declarations_digest=r.declarations_digest''').fetchone()
         self.assertEqual(tuple(row[:2]), (0, 2))
         self.assertEqual(json.loads(row['declarations']), [declaration])
         self.assertEqual(accepted['declarations_digest'], row['declarations_digest'])
+        # A second round with the same declarations reuses the single stored row.
+        outstanding = [self.call()]
+        self.ledger.attempt_round(self.grant, request)
+        self.finish(request, 'tool_results_required', {'input_tokens': 1, 'output_tokens': 1}, 2,
+                    observed_calls=outstanding, observation_start=2, observation_end=3)
+        request2 = self.request(2, tools=[declaration], segment=[
+            {'role': 'tool', 'tool_call_id': outstanding[0]['id'], 'name': outstanding[0]['name'], 'content': 'ok'}])
+        self.reserve(request2, transcript_start=3, transcript_end=4,
+                     outstanding_calls=outstanding)
+        self.ledger.attempt_round(self.grant, request2)
+        self.assertEqual(self.ledger_db.execute('SELECT count(*) FROM round_declarations').fetchone()[0], 1)
+        # Deleting a referenced declaration set fails at the foreign key (after disabling delete-phase trigger).
+        with self.assertRaises(Exception):
+            with self.operator.transaction():
+                self.operator.execute('ALTER TABLE model_ledger.round_declarations DISABLE TRIGGER require_delete_phase')
+                try:
+                    self.operator.execute('DELETE FROM model_ledger.round_declarations')
+                finally:
+                    self.operator.execute('ALTER TABLE model_ledger.round_declarations ENABLE TRIGGER require_delete_phase')
+        # Tampering the stored declaration text fails closed on replay and finish_round.
+        self.operator.execute("UPDATE model_ledger.round_declarations SET declarations='[]'")
+        with self.assertRaisesRegex(ProviderDenied, 'Durable model declarations unavailable'):
+            self.finish(request2, 'completed', {'input_tokens': 1, 'output_tokens': 1}, 2,
+                        observation_start=4, observation_end=4)
+        with self.assertRaisesRegex(ProviderDenied, 'Durable model declarations unavailable'):
+            self.reserve(request, base_cursor=1, audit_event=audit_event)
+        # Deleting the stored declaration row fails closed on replay and finish_round.
+        with self.operator.transaction():
+            self.operator.execute('ALTER TABLE model_ledger.rounds DROP CONSTRAINT model_ledg_rounds_decl_fk')
+            self.operator.execute('ALTER TABLE model_ledger.round_declarations DISABLE TRIGGER require_delete_phase')
+            try:
+                self.operator.execute('DELETE FROM model_ledger.round_declarations')
+            finally:
+                self.operator.execute('ALTER TABLE model_ledger.round_declarations ENABLE TRIGGER require_delete_phase')
+        try:
+            with self.assertRaisesRegex(ProviderDenied, 'Durable model round bindings unavailable'):
+                self.finish(request2, 'completed', {'input_tokens': 1, 'output_tokens': 1}, 2,
+                            observation_start=4, observation_end=4)
+            with self.assertRaisesRegex(ProviderDenied, 'Durable model declarations unavailable'):
+                self.reserve(request, base_cursor=1, audit_event=audit_event)
+        finally:
+            # Restoring the stored row and constraint lets replay and finish_round succeed.
+            with self.operator.transaction():
+                self.operator.execute(
+                    'INSERT INTO model_ledger.round_declarations(declarations_digest, declarations, store) '
+                    'VALUES (%s, %s, %s)',
+                    (row['declarations_digest'], row['declarations'], self.ledger_namespace),
+                )
+                self.operator.execute(
+                    'ALTER TABLE model_ledger.rounds ADD CONSTRAINT model_ledg_rounds_decl_fk '
+                    'FOREIGN KEY (store, declarations_digest) '
+                    'REFERENCES model_ledger.round_declarations (store, declarations_digest) DEFERRABLE INITIALLY DEFERRED'
+                )
+        self.assertFalse(self.reserve(request, audit_event=audit_event)['accepted'])
+        self.finish(request2, 'completed', {'input_tokens': 1, 'output_tokens': 1}, 2,
+                    observation_start=4, observation_end=4)
         with self.assertRaisesRegex(ProviderDenied, 'Conflicting model round'):
-            self.reserve(request, base_cursor=2)
+            self.reserve(request, base_cursor=2, audit_event=audit_event)
         with self.assertRaisesRegex(ProviderDenied, 'Invalid'):
             self.grant['message'] = str(uuid4())
             self.reserve(self.request(1, segment=[

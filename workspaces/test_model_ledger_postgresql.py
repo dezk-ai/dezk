@@ -674,20 +674,26 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
 
             u_msg = str(uuid4())
             u_req = str(uuid4())
+            u_req_2 = str(uuid4())
             u_evt = 'evt-' + uuid4().hex
+            u_evt_2 = 'evt-' + uuid4().hex
             u_digest = hashlib.sha256(b'u-ml').hexdigest()
             u_binding = json.dumps({'owner': u_owner, 'run': u_run, 'message': u_msg}, sort_keys=True, separators=(',', ':'))
             round_req = {'schema': 2, 'operation': 'model.respond', 'round': 1, 'request': u_req}
             round_req_digest = ModelLedger.round_request(round_req)[2]
+            round_req_2 = {'schema': 2, 'operation': 'model.respond', 'round': 2, 'request': u_req_2}
+            round_req_2_digest = ModelLedger.round_request(round_req_2)[2]
             with selected.transaction():
                 with pol_store.records.read_with_ledger(selected.ledger.records):
                     self.assertIsNone(pol_store.records.policy_row('pol-1'))
                 selected.records.insert_call((u_owner['subject'], u_msg, u_binding, 'req1', 'prof', u_digest, 50, u_evt))
                 selected.records.finish_call(('completed', json.dumps({'input_tokens': 5, 'output_tokens': 2}), 7, u_owner['subject'], u_msg))
                 selected.records.insert_turn((u_owner['subject'], u_msg, u_binding, 'prof', None, 8, 1))
-                selected.records.insert_round((u_owner['subject'], u_msg, 1, u_binding, u_req, round_req_digest, 'prof', u_digest, 50, u_evt, 0, None, None, '[]', '[]', None, None, None))
+                selected.records.insert_round((u_owner['subject'], u_msg, 1, u_binding, u_req, round_req_digest, 'prof', u_digest, 50, u_evt, 0, None, None, '[]', '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945', '[]', None, None))
                 selected.records.finish_round(('completed', json.dumps({'input_tokens': 5, 'output_tokens': 2}), 7, '[]', 0, None, None, None, None, None, u_owner['subject'], u_msg, 1))
-                selected.records.advance_turn((2, 'completed', u_owner['subject'], u_msg))
+                selected.records.insert_round((u_owner['subject'], u_msg, 2, u_binding, u_req_2, round_req_2_digest, 'prof', u_digest, 50, u_evt_2, 0, None, None, '[]', '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945', '[]', None, None))
+                selected.records.finish_round(('completed', json.dumps({'input_tokens': 5, 'output_tokens': 2}), 7, '[]', 0, None, None, None, None, None, u_owner['subject'], u_msg, 2))
+                selected.records.advance_turn((3, 'completed', u_owner['subject'], u_msg))
                 selected.records.insert_tool_review((u_owner['subject'], u_msg, 1, 'c1', u_digest, u_digest, u_digest, 1, 1, 'allow', 'host', u_digest, 1))
 
             with pol_store.records.transaction():
@@ -699,7 +705,9 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
                 obs_ledger.records.insert_batch((1, 1, 1, 10.0, '[]', 11.0, 0))
 
             finish_frame = {'action': 'finish', 'event': u_evt, 'outcome': 'completed', 'usage': {'input_tokens': 5, 'output_tokens': 2}}
+            finish_frame_2 = {'action': 'finish', 'event': u_evt_2, 'outcome': 'completed', 'usage': {'input_tokens': 5, 'output_tokens': 2}}
             acknowledge_model(selected.ledger.records, subject=u_owner['subject'], message=u_msg, binding=u_binding, request=round_req, frame=finish_frame)
+            acknowledge_model(selected.ledger.records, subject=u_owner['subject'], message=u_msg, binding=u_binding, request=round_req_2, frame=finish_frame_2)
             acknowledge_model(selected.ledger.records, subject=u_owner['subject'], message=u_msg, binding=u_binding, request={'schema': 1, 'operation': 'model.respond', 'request': 'req1'}, frame=finish_frame)
 
             # Cross-role RLS isolation: store-2 runtime and operator roles see 0 rows of store-1.
@@ -707,7 +715,10 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
                 with _connect(other_role, u_db) as other_conn:
                     self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_configuration').fetchone()[0], 1)
                     self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_rounds').fetchone()[0], 0)
+                    self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_round_declarations').fetchone()[0], 0)
                     self.assertEqual(other_conn.execute('SELECT count(*) FROM broker.model_ledger_worker_configuration').fetchone()[0], 0)
+            with _connect(u_rt_1, u_db) as rt1_conn:
+                self.assertEqual(rt1_conn.execute('SELECT count(*) FROM broker.model_ledger_round_declarations WHERE store = %s', (allocation['namespace'],)).fetchone()[0], 1)
 
             # NamespaceLifecycle close + bounded cleanup retire unified tables cleanly.
             lifecycle = NamespaceLifecycle(selected.ledger.records, owner=u_owner, run=u_run)
@@ -719,5 +730,9 @@ class ModelLedgerPostgreSQLTests(ModelBrokerV2Fixture):
             with _connect(u_rt_1, u_db) as rt1_conn:
                 self.assertEqual(
                     rt1_conn.execute('SELECT count(*) FROM broker.model_ledger_rounds WHERE store = %s', (allocation['namespace'],)).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    rt1_conn.execute('SELECT count(*) FROM broker.model_ledger_round_declarations WHERE store = %s', (allocation['namespace'],)).fetchone()[0],
                     0,
                 )
