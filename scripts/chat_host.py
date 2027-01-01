@@ -1059,8 +1059,15 @@ class ChatHost:
             self.owner, claim['generation'], claim['slot'])
 
     def current(self, claim):
-        state = self.computer.inspect(self.owner)
-        deferred = self.deferred_turn(claim) is not None
+        record = self.deferred_turn(claim)
+        deferred = record is not None
+        if deferred and record['attaching']:
+            # This host boots the generation of this claim now, and the boot holds the lock of the computer's
+            # journal. A grant renewal that waited for it could outlive the grant when the boot takes long.
+            # The queue still decides below, and the boot itself refuses a generation that changed before it.
+            state = {'state': 'starting', 'generation': claim['generation']}
+        else:
+            state = self.computer.inspect(self.owner)
         window = getattr(self.turn_of(claim), 'window', None)
         if window is None or (not deferred and (
                 state['state'] != 'running' or state['generation'] != claim['generation'])) or (

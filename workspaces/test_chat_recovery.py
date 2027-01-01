@@ -367,6 +367,9 @@ class ChatRecoveryTests(ControllerAdmissionPostgreSQLFixture, TestCase):
         deferred.window = {'window': None, 'deadline': 1, 'window_deadline': 1}
         self.assertTrue(self.host.current(claim))
         deferred.deferred['attaching'] = True
+        # The boot of this turn holds the journal's lock, so a grant renewal does not wait for it.
+        with patch.object(self.host.computer, 'inspect', side_effect=AssertionError('waits for the boot')):
+            self.assertTrue(self.host.current(claim))
         with self.assertRaisesRegex(ProviderDenied, 'still in progress'):
             self.host.stop(claim)
         self.assertFalse(self.host.unbooted(claim, stopped))
