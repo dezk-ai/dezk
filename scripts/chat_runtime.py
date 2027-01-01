@@ -366,6 +366,9 @@ def serve_lifetime(experiment, report, thread, errors, *, deadline, stop_marker,
                 # A child that a launch service restarts in its own tick names itself in ``supervised_processes``.
                 if (name in getattr(experiment, 'supervised_processes', ()) or name in getattr(experiment, 'routine_services', {})):
                     continue
+                # A model worker lives for one turn, and that turn handles its end (``start_worker``).
+                if name.startswith('model-worker-'):
+                    continue
                 # A room turn's end removes its reviewer, then closes it, on another thread.
                 if process_exited(process) and experiment.processes.get(name) is process:
                     stopped.append(name)
