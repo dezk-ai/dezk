@@ -84,6 +84,41 @@ class TenantSkillCatalogTests(SkillCatalogFixture):
         self.assertEqual(self.client.get(reverse('skills-text-json'),
                                          {'scope': 'company', 'name': 'team-guide',
                                           'revision': str(candidate.revision)}).status_code, 404)
+        # Revision 2 is published to everyone; outsiders still must not read team-restricted revision 1 (live or retired).
+        self.client.force_login(self.admin_user)
+        self.assertEqual(self.client.post(path, {
+            'action': 'author', 'name': 'team-guide', 'description': 'Team guidance v2.',
+            'skill_md': '# Team guide v2', 'audience': 'everyone', 'reason': 'broaden',
+        }).status_code, 302)
+        rev2 = TenantSkillRevision.objects.get(name='team-guide', revision=candidate.revision + 1)
+        self.assertEqual(publish(self.admin, rev2.pk, reason='everyone').state, 'published')
+        self.client.force_login(self.outside_user)
+        self.assertEqual(self.client.get(*text).json()['text'], '# Team guide v2')
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(rev2.revision)}).json()['text'], '# Team guide v2')
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(candidate.revision)}).status_code, 404)
+        self.client.force_login(self.inside_user)
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(candidate.revision)}).json()['text'], '# Team guide')
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(rev2.revision)}).json()['text'], '# Team guide v2')
+        self.assertEqual(retire(self.admin, candidate.pk, reason='superseded').state, 'retired')
+        self.client.force_login(self.outside_user)
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(candidate.revision)}).status_code, 404)
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(rev2.revision)}).json()['text'], '# Team guide v2')
+        self.client.force_login(self.inside_user)
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(candidate.revision)}).json()['text'], '# Team guide')
 
     @override_settings(SKILL_HUB={'python': '/usr/bin/python3', 'source': '/tmp/synthetic-skills',
                                   'home': '/tmp/synthetic-skills-home'})

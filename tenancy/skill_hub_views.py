@@ -20,7 +20,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from . import skill_hub_pull
-from .tenant_skills import published_for_subject
+from .tenant_skills import published_for_subject, revision_for_subject
 from .models import PlatformSkill, Team, TenantSkillRevision
 from .views import selected
 from workspaces.errors import ProviderDenied
@@ -245,16 +245,14 @@ def skill_text(request):
                 PlatformSkill.State.PUBLISHED, *read_only_states())).exclude(name__in=ASSISTANT_ONLY_SKILLS)
             row = max(rows, key=lambda item: item.revision, default=None)
     elif scope == 'company':
-        visible = [item for item in published_for_subject(member, files=False) if item.name == name]
         if revision is not None:
-            if not visible:
-                raise Http404
-            row = TenantSkillRevision.objects.filter(
-                organization_id=member.organization_id, name=name, revision=revision,
-                state__in=(TenantSkillRevision.State.PUBLISHED, *read_only_states(),
-                           TenantSkillRevision.State.RETIRED),
-            ).first()
+            row = revision_for_subject(
+                member, name, revision,
+                states=(TenantSkillRevision.State.PUBLISHED, *read_only_states(),
+                        TenantSkillRevision.State.RETIRED),
+            )
         else:
+            visible = [item for item in published_for_subject(member, files=False) if item.name == name]
             row = max(visible, key=lambda item: item.revision, default=None)
     else:
         raise Http404
