@@ -1,7 +1,7 @@
 ---
 name: web-research
-description: "Use when the member asks to find out, look up or research something on the web, such as new rules, news, prices or options, or wants a sourced summary or comparison. Answers with numbered citations to the pages actually read, conflicting sources shown, and gaps stated."
-version: 1.0.4
+description: "Use when the member asks to find out, look up or research something on the web, such as new rules, news, prices or options, or wants a sourced summary or comparison. Answers with numbered citations to the pages actually read, conflicting sources shown, gaps stated, and what evidence would change the answer."
+version: 1.0.5
 author: Agent Platform, adapted from Hermes grounded-citations by Hermes Agent and Teknium
 license: MIT
 metadata:
@@ -44,6 +44,7 @@ When sources disagree, give both readings, each with its citation, and say which
 Mark a statement from your own knowledge as "not checked", without a citation.
 Say how current the sources are, and say when the newest source is old.
 
+Add a short "What would change this answer" line: name the specific new fact, primary source, or figure that would reverse or narrow your conclusion.
 End with a "Sources" list: `[n] Title - Publisher, date - URL`, only for numbers that the answer cites.
 Then "Not found": the sub-questions or facts with no source.
 When the member wants a file, make it with a document skill that you have, keep the citations and the Sources list, and check the delivered file.
