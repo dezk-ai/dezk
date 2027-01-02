@@ -1628,6 +1628,7 @@ html.printing-pane .print-pane .pane-title{font-size:1.25rem}
 .saved-empty{margin:8px 0 0}
 .star-button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:28px;height:28px;padding:0 6px;color:var(--muted)}
 .files-path .star-button{min-width:24px;height:24px;padding:2px 4px}
+.pane-head .star-button{width:28px;min-width:28px;height:28px;padding:0;flex:0 0 auto}
 .star-button:hover:not(:disabled),.star-button:focus-visible{color:var(--text)}
 .star-button.is-starred,.star-button[aria-pressed="true"]{color:var(--accent)}
 .save-search-button{white-space:nowrap}

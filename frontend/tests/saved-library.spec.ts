@@ -61,6 +61,8 @@ test('Saved Library manages collections, filters, unavailable notes, and stale p
   ];
   const pruned: Record<string, unknown>[] = [];
   let savedMessageMeta: Record<string, unknown> | undefined;
+  const savedRequests: {kind: string; title: string; metadata: Record<string, unknown>}[] = [];
+  const openPageId = '77777777-7777-4777-8777-777777777777';
 
   await page.route('https://app.test/account/library', async route => {
     await route.fulfill({json: {collections, items, searches}});
@@ -87,13 +89,26 @@ test('Saved Library manages collections, filters, unavailable notes, and stale p
   });
   await page.route('https://app.test/account/library/items', async route => {
     const body = JSON.parse(route.request().postData() || '{}');
+    savedRequests.push({kind: body.kind, title: body.title, metadata: body.metadata || {}});
     if (body.kind === 'message') savedMessageMeta = body.metadata;
+    const meta = body.metadata || {};
+    const refKey = body.kind === 'chat'
+      ? `chat:${String(meta.conversation || '').toLowerCase()}`
+      : body.kind === 'message'
+        ? `message:${String(meta.conversation || '').toLowerCase()}:${String(meta.message || '').toLowerCase()}`
+        : body.kind === 'file'
+          ? `file:${meta.path || ''}`
+          : meta.page_id
+            ? `dashboard:page:${String(meta.page_id).toLowerCase()}`
+            : meta.app_id
+              ? `dashboard:app:${String(meta.app_id).toLowerCase()}`
+              : `dashboard:file:${meta.path || ''}`;
     const created = {
-      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      id: `item-${savedRequests.length}`,
       kind: body.kind,
-      ref_key: `${body.kind}:${body.metadata?.conversation || ''}${body.metadata?.message ? ':' + body.metadata.message : ''}`,
+      ref_key: refKey,
       title: body.title,
-      metadata: body.metadata || {},
+      metadata: meta,
       collection_id: body.collection_id ?? null,
       available: true,
       created_at: now,
@@ -165,4 +180,41 @@ test('Saved Library manages collections, filters, unavailable notes, and stale p
   await library.getByRole('button', {name: 'Remove Stopped Metrics from Saved'}).click();
   await expect(library.getByText('Stopped Metrics')).toBeHidden();
   expect(pruned).toEqual([]);
+
+  // Open file pane header has a compact Star button synced with Saved.
+  await page.evaluate(conv => { location.hash = `conversation=${conv}&pane=${encodeURIComponent('file:notes/roadmap.md')}`; }, conversation);
+  const filePane = page.getByRole('article', {name: 'Pane: notes/roadmap.md'});
+  const fileStar = filePane.locator('.pane-head .star-button');
+  await expect(fileStar).toBeVisible();
+  await expect(fileStar).toHaveAttribute('aria-pressed', 'true');
+  const fileHead = (await filePane.locator('.pane-head').boundingBox())!;
+  expect(fileHead.height).toBeLessThanOrEqual(40);
+  await fileStar.click();
+  await expect(fileStar).toHaveAttribute('aria-pressed', 'false');
+  await fileStar.click();
+  await expect(fileStar).toHaveAttribute('aria-pressed', 'true');
+  expect(savedRequests.at(-1)).toMatchObject({kind: 'file', title: 'roadmap.md', metadata: {path: 'notes/roadmap.md'}});
+
+  // Open published page pane header can be starred and unstarred directly.
+  await page.route('https://app.test/pages/company/' + openPageId, async route => {
+    await route.fulfill({json: {title: 'Published overview', page: {page: 1, title: 'Published overview', source: 'export default () => null;', module: 'export default function P(){return null}', data: {}, runtime: 1}}});
+  });
+  await page.evaluate(({conv, id}) => { location.hash = `conversation=${conv}&pane=page:${id}`; }, {conv: conversation, id: openPageId});
+  const pagePane = page.getByRole('article', {name: 'Pane: Published overview'});
+  const pageStar = pagePane.locator('.pane-head .star-button');
+  await expect(pageStar).toBeVisible();
+  await expect(pageStar).toHaveAttribute('aria-pressed', 'false');
+  const pageStarBox = (await pageStar.boundingBox())!;
+  const pagePrintBox = (await pagePane.locator('.pane-head .pane-print').boundingBox())!;
+  expect(pageStarBox.height).toBeLessThanOrEqual(pagePrintBox.height);
+  expect(pageStarBox.width).toBe(28);
+  await pageStar.click();
+  await expect(pageStar).toHaveAttribute('aria-pressed', 'true');
+  expect(savedRequests.at(-1)).toMatchObject({
+    kind: 'dashboard',
+    title: 'Published overview',
+    metadata: {page_id: openPageId, dashboard_kind: 'page'},
+  });
+  await pageStar.click();
+  await expect(pageStar).toHaveAttribute('aria-pressed', 'false');
 });
