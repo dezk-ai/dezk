@@ -95,6 +95,11 @@ class GuardianTests(unittest.TestCase):
         self.assertIn('ip saddr 10.77.0.2 ip daddr 10.77.0.1 tcp dport 15005 accept', rules)
         self.assertIn('ip daddr 10.77.0.2 ip saddr 10.77.0.1 tcp sport 15005 accept', rules)
         self.assertEqual(rules.count('15005'), 2)
+        # A guest without a live DNS lease gets a refusal of each lookup, after the accept rule of a live lease.
+        refusal = 'ip daddr 10.77.0.53 udp dport 53 reject with icmp port-unreachable'
+        self.assertLess(rules.index('udp dport @dns accept'), rules.index(refusal))
+        self.assertIn('ip saddr 10.77.0.53 icmp type destination-unreachable icmp code port-unreachable accept', rules)
+        self.assertEqual(rules.count('icmp type'), 1)
 
     def test_peer_dispatch_stale_window_and_generation_denied(self):
         with self.assertRaises(ProviderDenied):
