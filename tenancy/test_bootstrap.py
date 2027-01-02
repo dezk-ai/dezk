@@ -375,19 +375,19 @@ class BootstrapTests(TestCase):
         voice = lambda: self.bootstrap()[1]['shell']['voice']
         save = lambda value, client=self.client: client.post(
             reverse('company-voice-settings'), json.dumps({'browser_voices': value}), content_type='application/json')
-        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': False,
-                                   'dictation_engine': 'off',
+        self.assertEqual(voice(), {'browser_voices': 'local_and_online', 'dictation': True,
+                                   'dictation_engine': 'local',
                                    'provider_voice': False, 'voice_name': '', 'voice_choices': [],
-                                   'wake_word': False, 'streaming_dictation': False})
+                                   'wake_word': True, 'streaming_dictation': False})
         plain = Client()
         plain.force_login(Membership.objects.create(user=User.objects.create_user(username='bob'),
                                                     organization=self.company).user)
         self.assertEqual(save('off', plain).status_code, 404)
         self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice'],
-                         {'browser_voices': 'local_and_online', 'dictation': False,
-                          'dictation_engine': 'off',
+                         {'browser_voices': 'local_and_online', 'dictation': True,
+                          'dictation_engine': 'local',
                           'provider_voice': False, 'voice_name': '', 'voice_choices': [],
-                          'wake_word': False, 'streaming_dictation': False})
+                          'wake_word': True, 'streaming_dictation': False})
         self.assertIn('voice', self.bootstrap()[1]['snapshots'])
         with override_settings(DEZK_MANAGED_AI_GATEWAY_URL='https://managed-ai-dev.local:8444/v1/'):
             self.assertEqual(self.bootstrap()[1]['snapshots']['voice']['provider_urls'],
@@ -399,10 +399,10 @@ class BootstrapTests(TestCase):
             with self.subTest(browser_voices=value):
                 response = save(value)
                 self.assertEqual((response.status_code, response.json()['browser_voices']), (200, value))
-                self.assertEqual(voice(), {'browser_voices': value, 'dictation': False,
-                                           'dictation_engine': 'off',
+                self.assertEqual(voice(), {'browser_voices': value, 'dictation': True,
+                                           'dictation_engine': 'local',
                                            'provider_voice': False, 'voice_name': '', 'voice_choices': [],
-                                           'wake_word': False, 'streaming_dictation': False})
+                                           'wake_word': True, 'streaming_dictation': False})
         from .voice_settings import browser_voices
         self.assertEqual(browser_voices(self.stranger.organization_id), 'local_and_online')
         self.check_dictation(plain, voice)
@@ -444,11 +444,14 @@ class BootstrapTests(TestCase):
         emit = mock.patch('tenancy.audit_sink.emit',
                           side_effect=lambda record, required=False: emitted.append((record, required, called.call_count)))
         with registry as called, compose, emit:
-            # Off by default: the route refuses before it reads the clip, reserves nothing and calls no provider.
-            self.assertEqual(send().status_code, 404)
+            # On-device TinyASR by default: the server route refuses before it reads the clip, reserves nothing and calls no provider.
+            initial_send = send()
+            self.assertEqual((initial_send.status_code, initial_send.json()['error']),
+                             (404, 'Dictation now runs on your device. Reload Dezk and try again.'))
             snapshot = self.bootstrap()[1]['snapshots']['voice']
-            self.assertEqual((snapshot['dictation'], [key['name'] for key in snapshot['keys']]),
-                             (False, ['OpenAI', 'Speech box']))
+            self.assertEqual((snapshot['dictation'], snapshot['dictation_engine'],
+                              [key['name'] for key in snapshot['keys']]),
+                             (True, 'local', ['OpenAI', 'Speech box']))
             for body, problem in (({'dictation': True, 'key': str(keys['anthropic'].pk), 'base_url': '', 'model': 'm'}, 'kind'),
                                   ({'dictation': True, 'key': str(foreign.pk), 'base_url': '', 'model': 'm'}, 'other company'),
                                   ({'dictation': True, 'key': str(keys['openai'].pk), 'base_url': '', 'model': 'm'}, 'no URL'),
@@ -495,21 +498,25 @@ class BootstrapTests(TestCase):
             self.assertEqual(settings_of(dictation=True, dictation_engine='local', key=str(keys['openai-api'].pk)).status_code, 400)
             self.assertEqual(settings_of(dictation=True, dictation_engine='bogus', key=None, base_url='', model='').status_code, 400)
             local_res = settings_of(dictation=True, dictation_engine='local')
-            self.assertEqual((local_res.status_code, local_res.json()['dictation_engine'], local_res.json()['working']),
-                             (200, 'local', True))
+            self.assertEqual((local_res.status_code, local_res.json()['dictation_engine'],
+                              local_res.json()['working'], local_res.json()['streaming_dictation']),
+                             (200, 'local', True, False))
             local_shell = plain.get(reverse('api-bootstrap')).json()['shell']['voice']
             self.assertEqual((local_shell['dictation'], local_shell['dictation_engine'],
                               local_shell['streaming_dictation'], local_shell['wake_word']),
                              (True, 'local', False, True))
-            self.assertEqual(send().status_code, 404)
+            local_send = send()
+            self.assertEqual((local_send.status_code, local_send.json()['error']),
+                             (404, 'Dictation now runs on your device. Reload Dezk and try again.'))
             self.assertEqual((records, called.call_count), ([], 0))
             self.assertEqual(settings_of(dictation=False, dictation_engine='local').status_code, 200)
             self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['dictation_engine'], 'off')
             # Switching back to provider restores the OpenAI endpoint cleanly.
             back = settings_of(dictation=True, dictation_engine='provider',
                                key=str(keys['openai-api'].pk), base_url='', model='gpt-4o-mini-transcribe')
-            self.assertEqual((back.status_code, back.json()['dictation_engine'], back.json()['working']),
-                             (200, 'provider', True))
+            self.assertEqual((back.status_code, back.json()['dictation_engine'],
+                              back.json()['working'], back.json()['streaming_dictation']),
+                             (200, 'provider', True, True))
             # The clip is bounded and must be the container it says, all before any audit or registry call.
             for args, status in (({'kind': 'audio/ogg'}, 415), ({'seconds': '121.5'}, 413), ({'seconds': 'nan'}, 413),
                                  ({'seconds': 'x'}, 400), ({'body': b'RIFF....WAVE'}, 400),

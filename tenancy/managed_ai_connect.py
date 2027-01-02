@@ -524,7 +524,7 @@ def connect(
         except ValueError as exc:
             raise ValidationError(str(exc)) from None
         if enable_dictation is None and enable_read_aloud is None:
-            want_dictation = want_read_aloud = bool(True if enable_voice is None else enable_voice)
+            want_dictation = want_read_aloud = bool(enable_voice)
         else:
             want_dictation = bool(enable_dictation)
             want_read_aloud = bool(enable_read_aloud)
@@ -627,7 +627,9 @@ def connect(
         with transaction.atomic():
             speech = SpeechSetting.objects.select_for_update().filter(organization=org).first()
             dictation_managed = bool(
-                speech is not None and named_key is not None and speech.dictation and speech.key_id == named_key.pk
+                speech is not None and named_key is not None and speech.dictation
+                and speech.dictation_engine == SpeechSetting.DictationEngine.PROVIDER
+                and speech.key_id == named_key.pk
             )
             voice_managed = bool(
                 speech is not None and named_key is not None

@@ -1,9 +1,9 @@
 /* Always-on local wake-word standby controller (ADR 0312).
  *
  * Reuses the local Silero VAD AudioWorklet + onnxruntime-web Web Worker (serving all assets from 'self')
- * with lazy-loaded MIT Moonshine Tiny INT8 ONNX decoding:
- *  - Stage 1 (Silero VAD): quiet audio never invokes Moonshine and sends zero network requests.
- *  - Stage 2 (Moonshine Tiny): decodes active speech bursts locally to spot "Hey Dezk".
+ * with lazy-loaded Apache-2.0 TinyASR English v11 decoding:
+ *  - Stage 1 (Silero VAD): quiet audio never invokes local ASR and sends zero network requests.
+ *  - Stage 2 (TinyASR): decodes active speech bursts locally for unenrolled custom wake phrases.
  *  - On wake confirmation: plays wake cue, invokes onWake() (cutting any active read-aloud), captures
  *    the follow-up command into a 16 kHz mono WAV clip, and delivers it to /api/speech/transcribe.
  *  - If only the wake phrase is spoken with no command within COMMAND_WAIT_MS, times out cleanly

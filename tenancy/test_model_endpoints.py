@@ -1092,6 +1092,16 @@ class ModelEndpointTests(TestCase):
                 return {'outcome': 'empty'}
             return {'handle': payload.get('handle'), 'binding': payload.get('binding')}
 
+        # Omitting enable_voice keeps default on-device TinyASR and browser voices (no SpeechSetting row created).
+        from . import managed_ai_connect
+        omitted_voice = managed_ai_connect.connect(
+            self.admin,
+            api_key='dezk_gw_0000000000000000',
+            enable_models=True,
+            model_id='anthropic/claude-opus-5.5',
+        )
+        self.assertTrue(omitted_voice['ok'], omitted_voice)
+        self.assertFalse(SpeechSetting.objects.filter(organization=self.company).exists())
         with override_settings(WEB_SEARCH_ENABLED=True, WEB_SEARCH_CUSTODY_SOCKET='/private/search-custody.sock',
                                WEB_SEARCH_SERVICE_SOCKET='/private/search.sock', WEB_SEARCH_SERVICE_UID=0):
             with patch('tenancy.web_search._control_on', return_value=True), \

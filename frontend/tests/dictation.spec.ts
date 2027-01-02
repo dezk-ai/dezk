@@ -119,10 +119,32 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped]))
     .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened]));
   expect(posts).toHaveLength(3);
-  // On-device TinyASR engine routes recorded clips to the local worker instead of /api/speech/transcribe.
+  // Saving on-device TinyASR in Admin -> Voice live-syncs the open tab without a page reload.
   await installFakeVadWorker(page);
   await installFakeWakeWorker(page);
-  await page.evaluate(() => {
+  const voiceSnapshot = {
+    browser_voices: 'local_and_online', dictation: true, dictation_engine: 'provider', wake_word: true,
+    streaming_dictation: true, key: 'k1', base_url: 'https://api.openai.com', model: 'gpt-4o-mini-transcribe',
+    working: true, provider_voice: false, voice_key: '', voice_base_url: '', voice_model: '', voice_name: '',
+    voice_working: false, suggested_voice_models: {'openai-api': 'gpt-4o-mini-tts', openai: 'tts-1'},
+    suggested_voice: 'alloy',
+    browser_voice_choices: [
+      {value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
+      {value: 'local_only', label: 'Local only', help: 'Only voices on the device.'},
+      {value: 'off', label: 'Off', help: 'No Listen button.'},
+    ],
+    keys: [{id: 'k1', name: 'OPENAI', provider: 'openai-api', kind: 'OpenAI API'}],
+    openai_api_base: 'https://api.openai.com',
+    suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'whisper-1'},
+  };
+  await page.route('**/company/voice-settings', async route => {
+    const change = route.request().postDataJSON();
+    await route.fulfill({json: {
+      ...voiceSnapshot, ...change, dictation: true, dictation_engine: 'local',
+      working: true, wake_word: true, streaming_dictation: false,
+    }});
+  });
+  await page.evaluate(data => {
     const w = window as any;
     w.deferMic = false;
     w.localSttNextText = 'Check GitLab issue 1999';
@@ -136,8 +158,24 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
       });
     }
     w.__origDecodeAudioData = origDecode;
-    w.PlatformChatView.setDictation(true, 'local');
+    w.PlatformChatView.setDictation(true, 'provider');
+    w.PlatformChatView.setStreamingDictation(true);
+    const root = document.createElement('div');
+    root.id = 'voice-settings-view';
+    document.body.append(root);
+    w.__voiceSettingsHandle = w.PlatformChatView.mountVoiceSettings(root, data, 'csrf');
+  }, voiceSnapshot);
+  await page.locator('#voice-dictation > details > summary').click();
+  await page.getByLabel('Speech provider').selectOption('local');
+  await page.getByRole('button', {name: 'Save changes'}).click();
+  await expect(page.locator('#voice-dictation .connector-status')).toHaveText('On · On-device (TinyASR)');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__voiceSettingsHandle?.clear();
+    delete w.__voiceSettingsHandle;
+    document.getElementById('voice-settings-view')?.remove();
   });
+  await page.unroute('**/company/voice-settings');
   await input.fill('');
   await recordClip();
   await expect(input).toHaveValue('Check GitLab issue 1999');
@@ -848,7 +886,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await expect(page.locator('#voice-wake-off')).toBeVisible();
   expect(await page.evaluate(() => (window as any).initMeta.at(-1)?.preload)).toEqual({needOww: true, needHeyDezk: true, needAsr: false});
   expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({needOww: true, needHeyDezk: true, needAsr: false});
-  // Falling back from OWW failure to Moonshine extends the deadline past 125 s.
+  // Falling back from OWW failure to TinyASR extends the deadline past 125 s.
   await input.fill('/voice wake off'); await input.press('Enter');
   await page.evaluate(() => { const w = window as any; w.vadMessages = []; w.wakeFailOnce = true; w.deferWakeInit = true; });
   await input.fill('/voice wake on'); await input.press('Enter');
@@ -862,7 +900,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await expect(status).toContainText('Listening for "Hey Dezk"');
   expect(await page.evaluate(() => {
     const w = window as any;
-    const files = ['silero_vad_v5.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'moonshine-tiny-decoder-int8.onnx'];
+    const files = ['silero_vad_v5.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'tinyasr-en.tzf.gz'];
     return [w.initMeta.at(-1), w.wakeInitMeta.at(-1)].every(m =>
       typeof m?.baseUrl === 'string' && new URL(m.baseUrl).pathname === '/static/tenancy/chat-assets/vad/'
       && files.every(name => /^[0-9a-f]{16}$/.test(m?.fileHashes?.[name] || '')));
@@ -1021,7 +1059,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await emitVadUtterance(page, {pauseMs: 650});
   await expect(input).toHaveValue('Can you check my calendar and email today?');
   expect(posts).toHaveLength(postsBeforePreview + 1);
-  // Speech error offers Try again; plain /voice mode lazy-loads Moonshine live preview while speaking.
+  // Speech error offers Try again; plain /voice mode lazy-loads TinyASR live preview while speaking.
   answers.push({status: 503, body: {error: 'The speech service had a problem. Try again, or type your message.'}});
   await page.evaluate(() => { (window as any).wakeNextText = 'Hey, desk, check my inbox'; (window as any).previewNextText = ''; });
   await emitVadUtterance(page);
@@ -1204,7 +1242,7 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('neural');
   await input.fill('');
-  // When neural openWakeWord is active, speech bursts do NOT run Moonshine wake-check, and wake-spot triggers fresh capture.
+  // When neural openWakeWord is active, speech bursts do NOT run TinyASR wake-check, and wake-spot triggers fresh capture.
   await page.evaluate(() => {
     const w = window as any;
     w.vadMessages = []; w.streamSentBinary = 0; w.streamCommitSegments = ['write hey desk', 'on the sign'];

@@ -66,7 +66,7 @@ function wakePatternsFor(phrase: string): {start: RegExp; mid?: RegExp} {
   }
   if (rawWords.length > 1 && /^yo$/i.test(rawWords[0])) {
     const rest = rawWords.slice(1).map(escapeRegex).join('[\\s,.:;!?-]+');
-    // Moonshine often transcribes "Yo <rest>" as "Your <rest>", "You <rest>", or "You're <rest>"; require
+    // Local ASR often transcribes "Yo <rest>" as "Your <rest>", "You <rest>", or "You're <rest>"; require
     // end-of-utterance or punctuation on those near-homophones so "Your baby is sleeping" never false-wakes.
     return {
       start: new RegExp(
