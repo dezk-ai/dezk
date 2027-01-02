@@ -615,6 +615,7 @@ def select_company(request):
     end_alerts(selected(request))
     request.session.cycle_key()
     request.session['company_membership'] = str(member.pk)
+    request._enforce_concurrent_session = True
     record_login(request, 'login.company-entered')
     request.session['desktop_epoch'] = request.session.get('desktop_epoch', 0) + 1
     return redirect('home')

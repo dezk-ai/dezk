@@ -223,6 +223,39 @@ class SessionLimitTests(SignInTestCase):
             self.assertEqual(second_worker.post(reverse('login'), {'username': 'worker', 'password': PASSWORD}).status_code, 302)
         self.assertFalse(Session.objects.filter(session_key=first_key).exists())
         self.assertTrue(Session.objects.filter(session_key=second_worker.session.session_key).exists())
+        # Switching company enforces the destination company's concurrent session limit.
+        from .models import SessionLimitPolicy, SessionMembership
+        target_org = Organization.objects.create(
+            name='Target', slug='target', sign_in_policy=Organization.SignInPolicy.PASSWORD_ALLOWED)
+        target_admin = Membership.objects.create(
+            organization=target_org,
+            user=User.objects.create_user(username='target-admin', password=PASSWORD),
+            role=Membership.Role.SECURITY_ADMIN,
+        )
+        SessionLimitPolicy.objects.create(
+            organization=target_org,
+            revision=1,
+            idle_seconds=1800,
+            absolute_seconds=43200,
+            max_concurrent_sessions=1,
+            created_by=target_admin,
+        )
+        worker_user = User.objects.get(username='worker')
+        target_member = Membership.objects.create(organization=target_org, user=worker_user)
+        with patch('tenancy.sign_in.extension_marks', return_value=None):
+            sw1 = self.client_class()
+            self.assertEqual(sw1.post(reverse('login'), {'username': 'worker', 'password': PASSWORD}).status_code, 302)
+            self.assertEqual(
+                sw1.post(reverse('select-company'), {'membership': str(target_member.pk)}).status_code, 302)
+            sw1_key = sw1.session.session_key
+            sw2 = self.client_class()
+            self.assertEqual(sw2.post(reverse('login'), {'username': 'worker', 'password': PASSWORD}).status_code, 302)
+            self.assertEqual(
+                sw2.post(reverse('select-company'), {'membership': str(target_member.pk)}).status_code, 302)
+            sw2_key = sw2.session.session_key
+        self.assertFalse(Session.objects.filter(session_key=sw1_key).exists())
+        self.assertTrue(Session.objects.filter(session_key=sw2_key).exists())
+        self.assertEqual(SessionMembership.objects.filter(membership=str(target_member.pk)).count(), 1)
         del admin
 
     def test_a_wrong_password_or_another_user_never_refreshes_the_session(self):
