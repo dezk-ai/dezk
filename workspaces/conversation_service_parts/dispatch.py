@@ -56,6 +56,7 @@ class DispatchMixin:
         # The owner edits a routine in place, after a preview.
         'schedule_preview': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'spec', 'timezone'}),),
         'schedule_edit': (frozenset({'action', 'cookie', 'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
+        'schedule_create_paused': (frozenset({'action', 'cookie', 'conversation', 'spec', 'timezone'}),),
         # ADR 0316 section 3: the background jobs of the conversation's agent, and the member's stop of one.
         'jobs': (frozenset({'action', 'cookie', 'conversation'}),),
         'job_stop': (frozenset({'action', 'cookie', 'conversation', 'job'}),),
@@ -186,7 +187,7 @@ class DispatchMixin:
             'bot_share', 'bot_unshare', 'turn_bot', 'bot_proposal', 'bot_proposal_decide')},
         **{name: '_handle_schedule_action' for name in (
             'schedules', 'schedule_cancel', 'schedule_pause', 'schedule_run_now', 'schedule_room',
-            'schedule_preview', 'schedule_edit')},
+            'schedule_preview', 'schedule_edit', 'schedule_create_paused')},
         **{name: '_handle_bot_personal_skill_action' for name in (
             'bot_personal_skills', 'bot_personal_select', 'bot_personal_remove', 'personal_skill_forget')},
         **{name: '_handle_bot_skill_action' for name in (

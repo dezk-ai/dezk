@@ -1,6 +1,6 @@
 /* Local semantic end-of-utterance heuristic and compact preview formatter (ADR 0305 / ADR 0312).
  *
- * Uses the in-browser Moonshine Tiny transcript while the member is speaking to:
+ * Uses the in-browser TinyASR transcript while the member is speaking to:
  *  1. Display a compact live preview in the voice status line (never modifying the composer draft
  *     until the authoritative /api/speech/transcribe response returns).
  *  2. Finish hands-free capture after a shorter pause (EARLY_PAUSE_MS) when the local transcript

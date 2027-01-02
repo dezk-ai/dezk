@@ -64,7 +64,7 @@ export type WakeSession = {
 
 export type WakeOptions = {
   maxSeconds: number;
-  /** Called once Moonshine wake-word assets have loaded (ok=false means unavailable). */
+  /** Called once local wake-word assets have loaded (ok=false means unavailable). */
   onReady?: (ok: boolean) => void;
   /** Called with loading stage and percentage (0..99) while audio capture or wake models initialize. */
   onLoadProgress?: (stage: WakeLoadStage, percent: number | null) => void;

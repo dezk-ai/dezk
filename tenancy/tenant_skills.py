@@ -277,3 +277,18 @@ def published_for_subject(member, files=True):
     if not files:
         rows = rows.defer('files')
     return [row for row in rows if row.audience == everyone_audience() or teams.intersection(row.audience)]
+
+
+def revision_for_subject(member, name, revision, *, states):
+    """One tenant skill revision in ``states`` only when ``member`` is in that revision's own audience."""
+    from .connector_endpoints import active_team_ids
+    if member is None or member.status != member.Status.ACTIVE:
+        return None
+    row = TenantSkillRevision.objects.filter(
+        organization_id=member.organization_id, name=name, revision=revision, state__in=states,
+    ).first()
+    if row is None:
+        return None
+    if row.audience == everyone_audience():
+        return row
+    return row if set(active_team_ids(member)).intersection(row.audience) else None

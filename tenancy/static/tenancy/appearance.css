@@ -4221,10 +4221,10 @@ h1, h2, h3, h4 { text-wrap: balance; }
 
 /* 1. Tactile scale-on-press (0.97) — never transition: all.
    A button rule with its own `transition` replaces this one, so it must name `transform` too. */
-button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose):active {
+button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose, .shared-card-open):active {
   transform: scale(0.97);
 }
-:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose)) {
+:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose, .shared-card-open)) {
   transition-property: transform;
   transition-duration: var(--t-dur-quick);
   transition-timing-function: var(--t-ease-smooth-out);
@@ -5525,6 +5525,7 @@ html[data-theme="contrast"] #agent-settings.agent-modal #chat-bot-skills .agent-
 #chat-bots.create-agent-modal .template > span { flex: 1 1 auto; min-width: 0; }
 #chat-bots.create-agent-modal .template small { display: block; margin-top: 3px; font-size: 0.74rem; font-weight: 400; line-height: 1.38; color: var(--muted); }
 #chat-bots.create-agent-modal .template small.template-skills { margin-top: 4px; font-size: 0.7rem; color: var(--faint); }
+#chat-bots.create-agent-modal .template small.template-routines { margin-top: 2px; font-size: 0.7rem; color: var(--faint); }
 #chat-bots.create-agent-modal #bot-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; background: var(--panel); }
 #chat-bots.create-agent-modal .bot-form-field { display: grid; gap: 5px; }
 #chat-bots.create-agent-modal :is(.bot-form-field label, .bot-form-label, .bot-model-field > span) { margin: 0; font-size: 0.78rem; font-weight: 500; color: var(--muted); }

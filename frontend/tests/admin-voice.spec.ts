@@ -38,8 +38,12 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   const keyField = page.getByLabel('Key', {exact: true});
   const destination = dictationRow.locator('#voice-destination');
   const model = page.getByLabel('Transcription model');
-  // Starts on OpenAI with preset model filled, fixed destination visible before Save, and Key filtered to OpenAI API keys.
-  await expect(providerField).toHaveValue('openai');
+  // Unconfigured Admin -> Voice starts on On-device TinyASR; switching to OpenAI fills its preset model, destination, and matching keys.
+  await expect(providerField).toHaveValue('local');
+  await expect(page.locator('#voice-key')).toHaveCount(0);
+  await expect(page.locator('#voice-model')).toHaveCount(0);
+  await expect(destination).toContainText('transcribed locally');
+  await providerField.selectOption('openai');
   await expect(presetField).toHaveValue('gpt-4o-mini-transcribe');
   await expect(keyField.locator('option')).toHaveText(['Choose a key', 'OPENAI 2 (OpenAI API)']);
   await expect(destination).toHaveText('Recordings go to https://api.openai.com.');
@@ -193,6 +197,8 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   const auto = page.getByRole('checkbox', {name: /Auto-read replies/});
   const [check, label] = [(await auto.boundingBox())!, (await page.locator('#read-aloud-auto + span').boundingBox())!];
   expect([check.x + check.width <= label.x, Math.abs(check.y - label.y) < 12]).toEqual([true, true]);
+  // Remove the synthetic #account drawer overlay mounted above so it does not cover #voice-settings-view.
+  await page.evaluate(() => document.getElementById('account')?.remove());
   // On-device TinyASR dictation hides key/model fields and saves cleanly without a company key.
   await page.route('**/company/voice-settings', async route => {
     const change = route.request().postDataJSON(); saves.push(change);
@@ -205,4 +211,30 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   await page.getByRole('button', {name: 'Save changes'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · On-device (TinyASR)');
   expect(saves[saves.length - 1]).toEqual({dictation: true, dictation_engine: 'local'});
+  // Remounting with dictation_engine=local and stale provider fields keeps On-device TinyASR selected.
+  await page.route('https://chat.test/api/bootstrap', async route => {
+    await route.fulfill({json: {snapshots: {voice: {
+      ...snapshot,
+      dictation: true,
+      dictation_engine: 'local',
+      key: 'k2',
+      base_url: 'https://managed-ai-dev.local:8444',
+      model: 'whisper-1',
+      working: true,
+      streaming_dictation: false,
+    }}}});
+  });
+  await Promise.all([
+    page.waitForResponse('https://chat.test/api/bootstrap'),
+    page.evaluate(() => window.dispatchEvent(new Event('platform:voice-changed'))),
+  ]);
+  await expect(providerField).toBeHidden();
+  await expect(dictationRow.locator('.connector-status')).toHaveText('On · On-device (TinyASR)');
+  await dictationRow.locator('> details > summary').click();
+  await expect(providerField).toHaveValue('local');
+  await expect(page.locator('#voice-base-url')).toHaveCount(0);
+  await expect(page.locator('#voice-key')).toHaveCount(0);
+  await expect(page.locator('#voice-model')).toHaveCount(0);
+  await expect(destination).toContainText('transcribed locally');
+  await page.unroute('https://chat.test/api/bootstrap');
 });

@@ -27,7 +27,8 @@ export function routineEditDraft(label: string, when: string) {
 /** Prepend an edit prompt while preserving any non-empty unsent composer draft. */
 export function mergeEditDraft(current: string, prefix: string) {
   const kept = current.trim();
-  if (!kept || kept.startsWith(prefix.trimEnd())) return prefix;
+  if (!kept) return prefix;
+  if (kept.startsWith(prefix.trimEnd())) return current;
   return `${prefix}\n${current}`;
 }
 

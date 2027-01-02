@@ -1,7 +1,7 @@
 /* Conversation and agent skills controller: drawer actions, skill commands, revision updates, and repairs. */
 import {CommandRefused, setSkillAttacher, setSkillCommands} from '../chat-commands';
 import {knownPersonalSkills, subscribePersonalSkills, type PersonalSelection} from '../personal-skills';
-import {readCatalogSkillText} from '../skill-pane';
+import {readCatalogSkillText, type SkillScope} from '../skill-pane';
 import {mountSkills, type PublicSearch, type Skill} from '../skills';
 import {createCatalogSkills} from './catalog-skills';
 import {currentBotId, isEpochActive} from './machine';
@@ -317,7 +317,7 @@ function mountSkillsPanel(ctx: ChatContext, local: SkillsLocal): SkillsViewHandl
       // Never replay this mutation, including after a refused or lost reply.
       await ctx.transport.request('skill_install_request', {conversation: owner, request: crypto.randomUUID(), identifier}, false);
     },
-    skillText: readCatalogSkillText,
+    skillText: (scope, name, revision) => readCatalogSkillText(scope as SkillScope, name, revision),
     addToBot: async (bot: string, name: string) => {
       if (state.machine.stopped || bot !== currentBotId(state.machine)) throw new Error('Agent changed.');
       const attempt = state.machine.epoch;

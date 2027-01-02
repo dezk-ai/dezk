@@ -138,6 +138,19 @@ test('the bot panel shows a skill added in the external Hub when the app regains
   const update = page.locator('#chat-bot-skills').getByRole('button', {name: 'Update meeting-recap'});
   await expect(update).toHaveText('Update');
   expect(selects).toHaveLength(1);
+  // Review changes loads the pinned revision and latest revision and renders an inline diff before updating.
+  await page.route('https://app.test/skills/text.json**', route => {
+    const rev = new URL(route.request().url()).searchParams.get('revision');
+    return route.fulfill({json: {name: 'meeting-recap', revision: rev ? Number(rev) : 2,
+      text: rev === '1' ? 'Line one\nOld line\n' : 'Line one\nNew line\n'}});
+  });
+  await page.locator('#chat-bot-skills').getByRole('button', {name: 'Review changes for meeting-recap'}).click();
+  const diff = page.getByRole('region', {name: 'Changes for meeting-recap'});
+  await expect(diff).toContainText('Revision 1 → latest');
+  await expect(diff).toContainText('− Old line');
+  await expect(diff).toContainText('+ New line');
+  await diff.getByRole('button', {name: 'Close'}).first().click();
+  await expect(diff).toHaveCount(0);
   // The tab and the list say that the agent uses an older revision, and Update all uses the same action.
   const tabs = page.getByRole('tablist', {name: 'Agent settings'});
   await expect(tabs.getByRole('tab', {name: 'Skills, 1 skill has an update'})).toBeVisible();

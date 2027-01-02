@@ -131,8 +131,9 @@ def _row(organization_id):
 
 
 def local_dictation_enabled(row):
-    """Whether this company enables on-device browser dictation (TinyASR, no host audio upload)."""
-    return bool(row is not None and row.dictation and row.dictation_engine == DICTATION_ENGINES.LOCAL)
+    """Whether this company enables on-device browser dictation (TinyASR, no host audio upload).
+    A company with no SpeechSetting row defaults to on-device TinyASR."""
+    return True if row is None else bool(row.dictation and row.dictation_engine == DICTATION_ENGINES.LOCAL)
 
 
 def dictation_endpoint(organization_id, row=None):
@@ -200,9 +201,11 @@ def snapshot(member):
     """The Voice tab of Admin."""
     from workspaces.model_endpoint import OPENAI_API_BASE
     from workspaces.speech_output import SUGGESTED_MODELS as VOICE_MODELS, SUGGESTED_VOICE, voice_choices_for
+    from workspaces.speech_stream import supports_streaming
     from .bootstrap_view import extended
     from .managed_ai_connect import is_managed_named_key, managed_ai_origin
     row = _row(member.organization_id)
+    dictation_ep = dictation_endpoint(member.organization_id, row)
     voice_ep = voice_endpoint(member.organization_id, row)
     keys = (ModelKey.objects.filter(organization_id=member.organization_id, provider__in=KEY_KINDS)
             .prefetch_related('versions').order_by('name'))
@@ -215,11 +218,12 @@ def snapshot(member):
     payload = {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
                'browser_voice_choices': [{'value': value, 'label': label, 'help': BROWSER_VOICE_HELP[value]}
                                          for value, label in BROWSER_VOICES.choices],
-               'dictation': bool(row and row.dictation),
-               'dictation_engine': row.dictation_engine if row else DICTATION_ENGINES.PROVIDER,
+               'dictation': True if row is None else bool(row.dictation),
+               'dictation_engine': DICTATION_ENGINES.LOCAL if row is None else row.dictation_engine,
                'key': str(row.key_id) if row and row.key_id else '',
                'base_url': row.base_url if row else '', 'model': row.model if row else '',
-               'working': local_dictation_enabled(row) or (dictation_endpoint(member.organization_id, row) is not None),
+               'working': local_dictation_enabled(row) or (dictation_ep is not None),
+               'streaming_dictation': bool(dictation_ep is not None and supports_streaming(dictation_ep)),
                'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
                          'kind': ModelProviderKey.Provider(key.provider).label,
                          'managed': is_managed_named_key(
@@ -541,8 +545,11 @@ def speech_transcribe(request):
     member = selected(request) if request.user.is_authenticated else None
     if member is None:
         return _refused('Sign in again to use dictation.', 401)
-    endpoint = dictation_endpoint(member.organization_id)
+    row = _row(member.organization_id)
+    endpoint = dictation_endpoint(member.organization_id, row)
     if endpoint is None:
+        if local_dictation_enabled(row):
+            return _refused('Dictation now runs on your device. Reload Dezk and try again.', 404)
         return _refused('Dictation is off for your company.', 404)
     try:
         size = int(request.META.get('CONTENT_LENGTH') or 0)

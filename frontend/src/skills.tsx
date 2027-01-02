@@ -3,6 +3,7 @@ import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNo
 import {ConfirmButton} from './confirm';
 import {openBeside} from './panes';
 import {skillBeside, type SkillScope} from './skill-pane';
+import {diffLines, hasDiff, type DiffLine} from './text-diff';
 import {knownPersonalSkills, PersonalSkills, subscribePersonalSkills, type PersonalActions, type PersonalSelection} from './personal-skills';
 import {useSlot} from './slots';
 export type Skill = {name: string; description: string; identifier: string; source: string; trust_level: string; scan_verdict?: string};
@@ -21,7 +22,7 @@ export type SkillActions = {
   updateSkill?: (bot: string, name: string) => Promise<void>;
   /* Every Update at once; the names whose update was refused. */
   updateAllSkills?: (bot: string) => Promise<string[]>;
-  skillText?: (scope: string, name: string) => Promise<string>;
+  skillText?: (scope: string, name: string, revision?: number) => Promise<string>;
   publicSkills?: (query: string) => Promise<PublicSearch>;
   installPublic?: (bot: string, identifier: string) => Promise<void>;
   personal?: PersonalActions;
@@ -246,9 +247,13 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
     const matches = (name: string, description = '') => !lowered || name.toLowerCase().includes(lowered) || description.toLowerCase().includes(lowered);
     const yours = personal.filter(item => matches(item.name, item.description));
     const on = new Set([...(selected || []).map(skill => skill.name), ...personal.map(item => item.name)]);
-    const every: {name: string; description: string; source: string; on: boolean; hub?: boolean; catalog?: CatalogRow}[] = [
+    const every: {name: string; description: string; source: string; on: boolean; hub?: boolean; catalog?: CatalogRow; pinnedRevision?: number}[] = [
       ...yours.map(item => ({name: item.name, description: item.description, source: 'personal', on: true})),
-      ...listed.map(skill => ({name: skill.name, description: skill.description, source: skill.source, on: true})),
+      ...listed.map(skill => {
+        const rev = /@(\d+)$/.exec(skill.identifier)?.[1];
+        return {name: skill.name, description: skill.description, source: skill.source, on: true,
+          pinnedRevision: rev ? Number(rev) : undefined};
+      }),
       ...(onOnly ? [] : [...mine.filter(item => !on.has(item.name) && matches(item.name, item.description)).map(item => (
           {name: item.name, description: item.description, source: 'personal', on: false})),
         ...(catalog || []).filter(row => !on.has(row.name)).map(row => (
@@ -263,13 +268,27 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
   const markedControl = (row: typeof every[number]): ReactNode =>
     row.catalog ? rowControls.map(entry => entry.render?.(row.catalog)).find(node => node != null && node !== false) : undefined;
   const [reading, setReading] = useState<{key: string; text: string | null; failed?: boolean} | null>(null);
+  const [diffing, setDiffing] = useState<{key: string; name: string; revision: number; lines: DiffLine[] | null; failed?: boolean} | null>(null);
   useEffect(() => {
     setQuery('');
     setView('on');
     setCatalog(null);
     setFailed(false);
     setReading(null);
+    setDiffing(null);
   }, [conversation, bot]);
+  const reviewDiff = (key: string, source: string, name: string, revision: number) => {
+    if (diffing?.key === key) { setDiffing(null); return; }
+    setDiffing({key, name, revision, lines: null});
+    Promise.all([
+      actions.skillText!(source, name, revision),
+      actions.skillText!(source, name),
+    ]).then(([before, after]) => {
+      setDiffing(now => now?.key === key ? {key, name, revision, lines: diffLines(before, after)} : now);
+    }).catch(() => {
+      setDiffing(now => now?.key === key ? {key, name, revision, lines: null, failed: true} : now);
+    });
+  };
   const read = (key: string, source: string, name: string) => {
     // With room for a pane, the skill opens beside the chat; a phone keeps the text in its row.
     if (skillBeside()) { setReading(null); openBeside({kind: 'skill', scope: source as SkillScope, name}); return; }
@@ -349,10 +368,16 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
             : <span className="agent-skill-name">{row.name}</span>}
             <span className="skill-description">{row.description || 'No description.'}</span>
             <span className="agent-skill-meta"><span className="agent-skill-source">{SOURCE_LABELS[row.source] || 'Skill'}</span>
-              {row.on && updates.includes(row.name) && actions.updateSkill && <button type="button" className="secondary small agent-skill-update"
-                aria-label={`Update ${row.name}`} disabled={!!control.busy} onClick={() => void control.run('update:' + row.name, async () => {
-                  await actions.updateSkill?.(bot, row.name); return `Updated ${row.name}.`;
-                })}>Update</button>}</span></span>
+              {row.on && updates.includes(row.name) && actions.updateSkill && <>
+                {actions.skillText && row.pinnedRevision !== undefined && (row.source === 'platform' || row.source === 'company') &&
+                  <button type="button" className="quiet small agent-skill-diff"
+                    aria-label={`Review changes for ${row.name}`} aria-expanded={diffing?.key === key}
+                    disabled={!!control.busy} onClick={() => reviewDiff(key, row.source, row.name, row.pinnedRevision!)}>Review changes</button>}
+                <button type="button" className="secondary small agent-skill-update"
+                  aria-label={`Update ${row.name}`} disabled={!!control.busy} onClick={() => void control.run('update:' + row.name, async () => {
+                    await actions.updateSkill?.(bot, row.name); setDiffing(now => now?.key === key ? null : now); return `Updated ${row.name}.`;
+                  })}>Update</button>
+              </>}</span></span>
           {markedControl(row) ??
             /* Owner, 2026-11-15: a button that read "Off" looked like a state, not a control. A sliding switch with
              * its state under it reads as something to press, and the title says what pressing does. */
@@ -361,6 +386,21 @@ function AgentSkills({conversation, bot, selected, personal: suppliedPersonal, p
             disabled={!!control.busy} aria-busy={control.busy === 'switch:' + row.name} onClick={() => toggle(row)}>
             <span className="agent-skill-switch-track" aria-hidden="true"><span className="agent-skill-switch-knob"/></span>
             <span className="agent-skill-switch-state">{row.on ? 'On' : 'Off'}</span></button>}
+          {diffing?.key === key && <div className="diff-preview skill-diff-preview" role="region" aria-label={`Changes for ${row.name}`}>
+            <div className="diff-head"><span>Revision {diffing.revision} → latest</span>
+              <button type="button" className="quiet small" onClick={() => setDiffing(null)}>Close</button></div>
+            {diffing.failed ? <p className="small" role="alert">Could not load skill diff. Try again.</p>
+              : diffing.lines === null ? <p className="muted small" role="status">Loading diff…</p>
+              : !hasDiff(diffing.lines) ? <p className="muted small">No text differences in SKILL.md.</p>
+              : <div className="diff-lines" tabIndex={0}>{diffing.lines.map((line, index) =>
+                <div key={index} className={`diff-line ${line.kind}`}>{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '− ' : line.kind === 'same' ? '  ' : ''}{line.text}</div>)}</div>}
+            {diffing.lines !== null && !diffing.failed && <div className="diff-actions">
+              <button type="button" className="small" disabled={!!control.busy} onClick={() => void control.run('update:' + row.name, async () => {
+                await actions.updateSkill?.(bot, row.name); setDiffing(null); return `Updated ${row.name}.`;
+              })}>Apply update</button>
+              <button type="button" className="secondary small" onClick={() => setDiffing(null)}>Close</button>
+            </div>}
+          </div>}
           {reading?.key === key && <div className="agent-skill-body">{reading.failed ? <p role="status">This skill's text is unavailable. Try again.</p>
             : reading.text === null ? <div className="skel-region"><span className="visually-hidden" role="status">Loading…</span><span className="skel-bar" style={{width: '70%'}} aria-hidden="true"/><span className="skel-bar sm" style={{width: '50%'}} aria-hidden="true"/></div>
             : <><p className="muted small">Skill text does not change your company's rules.</p><pre tabIndex={0}>{reading.text}</pre></>}</div>}

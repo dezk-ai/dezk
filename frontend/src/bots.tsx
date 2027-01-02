@@ -9,7 +9,8 @@ import {createPortal} from 'react-dom';
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type LiHTMLAttributes, type RefObject} from 'react';
 import {moveBot, orderBots, useBotOrder} from './bot-order';
 import {accentOf, setAccentBots, useAccents} from './bot-accents';
-import {ICONS, TEMPLATES, templateBlurb, templateInstructions, templateSkills} from './bot-presets';
+import {ICONS, TEMPLATES, templateBlurb, templateByName, templateInstructions, templateRoutines, templateSkills, type TemplateRoutine} from './bot-presets';
+import {diffLines, hasDiff} from './text-diff';
 /** Owner, 2026-11-04: the New agent grid shows the templates by name, with Getting Started, the starting
  * point for a new member, first. TEMPLATES keeps each template's content in the order it was added. */
 const SHOWN_TEMPLATES = [...TEMPLATES].sort((a, b) => Number(b.name === 'Getting Started') - Number(a.name === 'Getting Started')
@@ -50,6 +51,8 @@ const railOrder = (bots: Bot[], order: readonly string[]) => orderBots(bots.filt
 type Reorder = {index: number; count: number; by: (delta: number) => void; row: LiHTMLAttributes<HTMLLIElement> & {[key: `data-${string}`]: string | undefined}};
 type Mutation = 'bot_create' | 'bot_delete' | 'bot_update' | 'bot_catalog_skills' | 'bot_own_browser' | 'bot_job_spend' | 'bot_share' | 'bot_unshare';
 export type BotActions = {computerSetup?: {size: string; setup_url: string | null}; choose: (id: string) => void; prefetch?: (id: string) => void; reset: (id: string) => Promise<void>;
+  // Optional paused starter routines bundled with a ready-made agent template.
+  seedTemplateRoutines?: (botId: string, routines: readonly TemplateRoutine[]) => Promise<number>;
   // ADR 0317: the member's own choice for one agent; without `on` it is only read.
   memoryCapture?: (id: string, on?: boolean) => Promise<boolean>;
   mutate: (action: Mutation, payload: Record<string, string | string[] | boolean | number | null>) => Promise<unknown>};
@@ -442,6 +445,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   const [draftIcon, setDraftIcon] = useState(bot.icon || ''), [draftBrowser, setDraftBrowser] = useState(bot.own_browser === true);
   const [draftSpend, setDraftSpend] = useState<number | null>(bot.job_spend_micros ?? null);
   const [draftModel, setDraftModel] = useState<ModelDraft>({});
+  const [showTemplateDiff, setShowTemplateDiff] = useState(false);
   // ADR 0317: the member's saved choice, null until it is read.
   const [memory, setMemory] = useState<boolean | null>(null), [draftMemory, setDraftMemory] = useState(false);
   const [memoryUnread, setMemoryUnread] = useState(false);
@@ -459,7 +463,7 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
   const offline = useServiceUnavailable();
   const busy = disabled || mutation.busy || deletion.busy || saving;
   const discard = () => {setDraftName(bot.name); setDraftInstructions(bot.instructions || ''); setDraftIcon(bot.icon || '');
-    setDraftBrowser(bot.own_browser === true); setDraftSpend(bot.job_spend_micros ?? null); setDraftModel({}); setDraftMemory(memory === true); setSent(null); setNameTaken(''); setSaveError(''); setModelError('');};
+    setDraftBrowser(bot.own_browser === true); setDraftSpend(bot.job_spend_micros ?? null); setDraftModel({}); setDraftMemory(memory === true); setSent(null); setNameTaken(''); setSaveError(''); setModelError(''); setShowTemplateDiff(false);};
   useEffect(discard, [bot.id, bot.name, bot.instructions, bot.icon, bot.own_browser, bot.job_spend_micros]);
   const identityChanged = draftName !== base.name || draftInstructions !== base.instructions || draftIcon !== base.icon;
   const browserChanged = draftBrowser !== base.browser, spendChanged = draftSpend !== base.spend;
@@ -495,6 +499,10 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
     {mutation.error && <p role="alert">{mutation.error}</p>}
   </li>;
   const editable = !bot.shared && !bot.default;
+  const matchedTemplate = editable ? templateByName(bot.name) : undefined;
+  const latestTemplateInstructions = matchedTemplate ? templateInstructions(matchedTemplate) : '';
+  const templateUpdated = Boolean(matchedTemplate && (bot.instructions || '') !== latestTemplateInstructions);
+  const templateDiff = showTemplateDiff && templateUpdated ? diffLines(bot.instructions || '', latestTemplateInstructions) : [];
   return <li className="chat-bot bot-edit-pane">
     <div className="bot-details-heading">
       {editable ? <IconMenu bot={bot} icon={draftIcon} disabled={busy} change={icon => edit(() => setDraftIcon(icon))}/> : <Avatar bot={bot}/>}
@@ -508,7 +516,26 @@ function BotRow({bot, actions, disabled, intent, taken = []}: {bot: Bot; actions
       <h4 id={'bot-instructions-' + bot.id}>Instructions</h4>
       {editable ? <><textarea aria-label="Agent instructions" rows={5} maxLength={8192} value={draftInstructions} disabled={busy}
           onChange={event => edit(() => setDraftInstructions(event.target.value))}/>
-        <p className="muted small">Used from the agent's next turn.</p></>
+        <p className="muted small">Used from the agent's next turn.</p>
+        {templateUpdated && matchedTemplate && <>
+          <button type="button" className="quiet small bot-template-diff-trigger" disabled={busy}
+            aria-expanded={showTemplateDiff} onClick={() => setShowTemplateDiff(open => !open)}>Compare with template</button>
+          {showTemplateDiff && <div className="diff-preview template-diff-preview" role="region" aria-label={`Template changes for ${matchedTemplate.name}`}>
+            <div className="diff-head"><span>Your instructions → {matchedTemplate.name} template</span>
+              <button type="button" className="quiet small" onClick={() => setShowTemplateDiff(false)}>Close</button></div>
+            {!hasDiff(templateDiff) ? <p className="muted small">No line differences.</p>
+              : <div className="diff-lines" tabIndex={0}>{templateDiff.map((line, index) =>
+                <div key={index} className={`diff-line ${line.kind}`}>{line.kind === 'add' ? '+ ' : line.kind === 'remove' ? '− ' : line.kind === 'same' ? '  ' : ''}{line.text}</div>)}</div>}
+            <p className="muted small">Loading the template updates your draft instructions only. Save agent to keep them; your conversations stay unchanged.</p>
+            <div className="diff-actions">
+              <button type="button" className="small" disabled={busy} onClick={() => {
+                edit(() => setDraftInstructions(latestTemplateInstructions));
+                setShowTemplateDiff(false);
+              }}>Load template into draft</button>
+              <button type="button" className="secondary small" onClick={() => setShowTemplateDiff(false)}>Close</button>
+            </div>
+          </div>}
+        </>}</>
         : <p className="instructions">{bot.instructions || (bot.default ? "The platform's own instructions." : 'No instructions.')}</p>}
     </section>
     <section className="bot-edit-section" aria-labelledby={'bot-model-' + bot.id}>
@@ -594,6 +621,18 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
       if (typeof created?.name === 'string') label = created.name;
     })) return;
     let note = `${label} was added.`;
+    if (id && selectedTemplate && actions.seedTemplateRoutines) {
+      const chosen = templateByName(selectedTemplate);
+      const routines = chosen ? templateRoutines(chosen) : [];
+      if (routines.length > 0) {
+        try {
+          const seeded = await actions.seedTemplateRoutines(id, routines);
+          if (seeded < routines.length) note = `${label} was added; its starter routine could not be created.`;
+        } catch {
+          note = `${label} was added; its starter routine could not be created.`;
+        }
+      }
+    }
     if (id && choices && model && model !== choices.default) {
       try { await setBotModel(id, model, choices.default); }
       catch { note = `${label} was added; its model could not be set, so it uses the default. Change it in Edit agent.`; }
@@ -608,6 +647,7 @@ function BotEditor({actions, disabled}: {actions: BotActions; disabled: boolean}
     <button type="button" className={'template' + (selectedTemplate === template.name ? ' is-selected' : '')} key={template.name} data-autofocus={index === 0 ? '' : undefined} disabled={busy} onClick={() => {setSelectedTemplate(template.name); setName(template.name); setInstructions(templateInstructions(template)); setIcon(template.icon); input.current?.focus();}}>
       <Avatar bot={{...template, id: template.name}}/><span>{template.name}<small>{templateBlurb(template)}</small>
         {templateSkills(template).length > 0 && <small className="template-skills">Uses: {templateSkills(template).join(', ')}</small>}
+        {templateRoutines(template).length > 0 && <small className="template-routines">{templateRoutines(template).length === 1 ? 'Starter routine (paused)' : 'Starter routines (paused)'}: {templateRoutines(template).map(routine => routine.name).join(', ')}</small>}
 </span>
     </button>)}</div></section>
     <form id="bot-form" className="inline-form" onSubmit={e => {e.preventDefault(); void create();}}>

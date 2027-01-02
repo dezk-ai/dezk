@@ -1,6 +1,7 @@
 /* Agent rail, conversation lists, bot switching, active-context reconciliation, and Getting Started setup. */
 import {setAgentLookup} from '../agent-directory';
-import {GETTING_STARTED, isGettingStarted} from '../bot-presets';
+import {GETTING_STARTED, isGettingStarted, type TemplateRoutine} from '../bot-presets';
+import {browserZone} from '../routine-edit';
 import {mountBots, type Bot} from '../bots';
 import {retry, sleep, type ClientError} from '../client';
 import {showToast} from '../toast';
@@ -688,6 +689,34 @@ export function createBotsController(ctx: ChatContext) {
     choose: (id: string) => selectBot(ctx, local, id),
     prefetch: (id: string) => prefetchBot(ctx, id),
     reset: (botId: string) => ctx.ops.resetBotContext(botId),
+    seedTemplateRoutines: async (botId: string, routines: readonly TemplateRoutine[]) => {
+      if (state.machine.stopped || !routines.length) return 0;
+      const conversation = await ctx.transport.request<string>('ensure', {bot: botId});
+      if (typeof conversation !== 'string' || !conversation) return 0;
+      const zone = browserZone();
+      let created = 0;
+      for (const routine of routines) {
+        const spec = {
+          name: routine.name,
+          prompt: routine.prompt,
+          calendar: {
+            weekdays: [...routine.weekdays],
+            start_local: routine.start_local,
+            end_local: routine.end_local ?? routine.start_local,
+            timezone: zone,
+          },
+          ...(routine.every ? {every: routine.every} : {}),
+        };
+        const result = await ctx.transport.request<{saved?: boolean}>('schedule_create_paused', {
+          conversation, spec, timezone: zone,
+        });
+        if (result?.saved) created++;
+      }
+      if (botId === currentBotId(state.machine) && !state.machine.stopped) {
+        void ctx.ops.refreshSchedules(state.machine.epoch);
+      }
+      return created;
+    },
     memoryCapture: async (bot, on) => {
       const result = await ctx.transport.request<{on?: unknown} | null>('bot_memory_capture', {bot, ...(on === undefined ? {} : {on})});
       if (typeof result?.on !== 'boolean') throw new Error('The choice could not be read.');

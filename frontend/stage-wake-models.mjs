@@ -1,8 +1,7 @@
-/* Stage pinned MIT Moonshine Tiny INT8 ONNX + Apache-2.0 openWakeWord v0.5.1 backbone +
- * Hey Dezk classifier ONNX assets for local browser wake-word spotting (ADR 0312).
+/* Stage pinned Apache-2.0 TinyASR English v11 WASM + openWakeWord v0.5.1 backbone +
+ * Hey Dezk classifier ONNX assets for local browser dictation and wake-word spotting (ADR 0305 / ADR 0312).
  * Downloads each remote file once into a local cache directory, verifies its exact SHA-256 digest
- * (fail-closed), extracts a compact Moonshine vocabulary JSON (~252 KB), and copies all assets
- * into tenancy/static/tenancy/chat-assets/vad/. */
+ * (fail-closed), and copies all assets into tenancy/static/tenancy/chat-assets/vad/. */
 import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -12,31 +11,11 @@ import {fileURLToPath} from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = resolve(HERE, '../tenancy/static/tenancy/chat-assets/vad');
 const STAMP_PATH = resolve(HERE, 'node_modules/.cache/agent-platform/wake-models-staged.json');
-const HF_REV = 'a6da1241cd305dcd64eab1edbd615f2bb9aabb95';
-const HF_BASE = `https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/${HF_REV}`;
 const OWW_BASE = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1';
 const TINYASR_REV = '8fe38ebb62eb4a3e20956a19eebe41331d333bcf';
 const TINYASR_BASE = `https://raw.githubusercontent.com/dkaraush/tinyasr/${TINYASR_REV}`;
 
 const REMOTE_FILES = [
-  {
-    url: `${HF_BASE}/onnx/encoder_model_int8.onnx`,
-    cacheName: 'moonshine-tiny-encoder-int8.onnx',
-    outName: 'moonshine-tiny-encoder-int8.onnx',
-    sha256: '2981b85cfd6a4647ec37fe139e268cbc2c8a24102bf1fbb70dedeb7964995be8',
-  },
-  {
-    url: `${HF_BASE}/onnx/decoder_model_merged_int8.onnx`,
-    cacheName: 'moonshine-tiny-decoder-int8.onnx',
-    outName: 'moonshine-tiny-decoder-int8.onnx',
-    sha256: 'bd126e9e95c62b2236116f676f80877ddde488599631014149f92196cd8ae3a7',
-  },
-  {
-    url: `${HF_BASE}/tokenizer.json`,
-    cacheName: 'moonshine-tokenizer.json',
-    outName: null,
-    sha256: '7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f',
-  },
   {
     url: `${OWW_BASE}/melspectrogram.onnx`,
     cacheName: 'oww-v0.5.1-melspectrogram.onnx',
@@ -177,7 +156,6 @@ export async function stageWakeModels() {
   const stamp = loadStamp();
   const staged = {...stamp.staged};
   const fileHashes = {};
-  let tokenizerPath = '';
   for (const spec of REMOTE_FILES) {
     const cached = await ensureFile(cacheDir, spec, stamp);
     if (spec.outName) {
@@ -189,8 +167,6 @@ export async function stageWakeModels() {
         if (newStat) staged[spec.outName] = {...newStat, sha256: spec.sha256};
       }
       fileHashes[spec.outName] = spec.sha256.slice(0, 16);
-    } else {
-      tokenizerPath = cached;
     }
   }
   for (const spec of LOCAL_FILES) {
@@ -211,28 +187,6 @@ export async function stageWakeModels() {
     const newStat = statKey(outPath);
     if (newStat && srcStat) staged[spec.outName] = {...newStat, src: srcStat, sha256: actual};
     fileHashes[spec.outName] = actual.slice(0, 16);
-  }
-  const vocabName = 'moonshine-vocab.json';
-  const vocabPath = join(OUT_DIR, vocabName);
-  const tokStat = statKey(tokenizerPath);
-  const vocabStat = statKey(vocabPath);
-  const prevVocab = staged[vocabName];
-  if (tokStat && vocabStat && prevVocab && prevVocab.sha256 && statMatches(prevVocab, vocabStat)
-      && statMatches(prevVocab.src, tokStat)) {
-    fileHashes[vocabName] = prevVocab.sha256.slice(0, 16);
-  } else {
-    const tok = JSON.parse(readFileSync(tokenizerPath, 'utf8'));
-    const rawVocab = tok?.model?.vocab;
-    const vocab = Array.isArray(rawVocab)
-      ? rawVocab.map(entry => String(entry[0]))
-      : Object.entries(rawVocab || {}).sort((a, b) => Number(a[1]) - Number(b[1])).map(entry => entry[0]);
-    if (vocab.length < 1000) throw new Error(`Unexpected Moonshine vocab size: ${vocab.length}`);
-    const vocabBytes = JSON.stringify(vocab);
-    writeFileSync(vocabPath, vocabBytes);
-    const vocabHash = createHash('sha256').update(vocabBytes).digest('hex');
-    const newVocabStat = statKey(vocabPath);
-    if (newVocabStat && tokStat) staged[vocabName] = {...newVocabStat, src: tokStat, sha256: vocabHash};
-    fileHashes[vocabName] = vocabHash.slice(0, 16);
   }
   stamp.staged = staged;
   saveStamp(stamp);

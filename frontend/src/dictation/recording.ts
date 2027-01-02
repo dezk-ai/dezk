@@ -247,7 +247,7 @@ export async function startRecordingSession(params: {
   runtime.setUi({phase: 'recording', source: auto ? 'auto' : 'ptt', seconds: 0, heard: !auto});
 
   // Shared 16 kHz capture worklet fans each frame out to both the Realtime WebSocket stream (if enabled)
-  // and local Moonshine preview (when loaded) so words appear immediately even mid-sentence.
+  // and local TinyASR preview (when loaded) so words appear immediately even mid-sentence.
   const wantCaptureWorklet = Boolean(context && mediaSource && bargeInSupported()
     && (streamingDictationEnabled() || (analyser && getVoiceSnapshot().wakeAllowed)));
   if (wantCaptureWorklet && context && mediaSource) {
