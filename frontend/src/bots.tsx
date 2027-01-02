@@ -780,9 +780,11 @@ export function mountBots(actions: BotActions) {
     // ADR 0204: `/search <text>` fills this box and shows the same results.
     useEffect(() => {
       const show = (event: Event) => {
-        const text = (event as CustomEvent<{query?: unknown}>).detail?.query;
+        const detail = (event as CustomEvent<{query?: unknown; run?: unknown}>).detail;
+        const text = detail?.query;
         if (typeof text !== 'string') return;
         setFilter(text); setSearchOpen(true);
+        if (detail?.run) void searchConversations(text).catch(() => {});
         requestAnimationFrame(() => searchInput.current?.focus());
       };
       window.addEventListener('platform:conversation-search', show);

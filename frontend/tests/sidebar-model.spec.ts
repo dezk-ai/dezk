@@ -24,6 +24,7 @@ test('classifyDrawer categorizes embedded pages, overlay drawers, and modals exp
   expect(classifyDrawer('settings', [])).toBe('embedded-page');
   expect(classifyDrawer('activity', [])).toBe('embedded-page');
   expect(classifyDrawer('apps', [])).toBe('embedded-page');
+  expect(classifyDrawer('library', [])).toBe('embedded-page');
   expect(classifyDrawer('custom-page' as any, ['custom-page'])).toBe('embedded-page');
   expect(classifyDrawer('connectors', [])).toBe('overlay-drawer');
   expect(classifyDrawer('alerts', [])).toBe('overlay-drawer');
@@ -147,6 +148,7 @@ test('resolveSidebarDestinations produces one canonical ordered list with unifor
   expect(list.map(d => [d.id, d.group, d.presentation, d.active, d.inAdvancedMenu])).toEqual([
     ['alerts', 'work', 'overlay-drawer', false, false],
     ['connectors', 'work', 'overlay-drawer', false, false],
+    ['library', 'work', 'embedded-page', false, false],
     ['apps', 'company', 'embedded-page', false, true],
     ['activity', 'company', 'embedded-page', false, true],
     ['people', 'company', 'embedded-page', false, true],

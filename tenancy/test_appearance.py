@@ -62,21 +62,7 @@ class TextPreferenceTests(TestCase):
         return self.client.get(reverse('api-bootstrap')).json()['member']['appearance']
 
 
-    def test_a_value_outside_the_closed_choices_changes_nothing(self):
-        self.client.force_login(self.user)
-        good = {'theme': 'daylight', 'layout': 'focus', 'text_size': 110, 'font': 'standard'}
-        for value in ({**good, 'text_size': 115}, {**good, 'text_size': '110'}, {**good, 'text_size': True},
-                      {**good, 'text_size': 110.0}, {**good, 'text_size': 400}, {**good, 'font': 'Comic Sans'},
-                      {**good, 'font': ['standard']}, {**good, 'font': 'https://fonts.example/a.woff2'},
-                      {key: item for key, item in good.items() if key != 'font'}, {**good, 'extra': 1}):
-            with self.subTest(value=value):
-                self.assertEqual(self.post(value).status_code, 400)
-        from .models import TextPreferences
-        self.assertFalse(TextPreferences.objects.exists())
-        self.member.refresh_from_db()
-        self.assertEqual((self.member.appearance_theme, self.member.appearance_layout), ('dark', 'workspace'))
-
-    def test_signed_out_and_companyless_requests_are_refused(self):
+    def test_invalid_and_unauthorized_requests_change_nothing(self):
         value = {'theme': 'graphite', 'layout': 'workspace', 'text_size': 125, 'font': 'condensed'}
         self.assertEqual(self.post(value).status_code, 401)
         loner = User.objects.create_user(username='loner', password='password')
@@ -84,6 +70,18 @@ class TextPreferenceTests(TestCase):
         self.assertEqual(self.post(value).status_code, 404)
         from .models import TextPreferences
         self.assertFalse(TextPreferences.objects.exists())
+
+        self.client.force_login(self.user)
+        good = {'theme': 'daylight', 'layout': 'focus', 'text_size': 110, 'font': 'standard'}
+        for bad in ({**good, 'text_size': 115}, {**good, 'text_size': '110'}, {**good, 'text_size': True},
+                    {**good, 'text_size': 110.0}, {**good, 'text_size': 400}, {**good, 'font': 'Comic Sans'},
+                    {**good, 'font': ['standard']}, {**good, 'font': 'https://fonts.example/a.woff2'},
+                    {key: item for key, item in good.items() if key != 'font'}, {**good, 'extra': 1}):
+            with self.subTest(value=bad):
+                self.assertEqual(self.post(bad).status_code, 400)
+        self.assertFalse(TextPreferences.objects.exists())
+        self.member.refresh_from_db()
+        self.assertEqual((self.member.appearance_theme, self.member.appearance_layout), ('dark', 'workspace'))
 
 
 class PaneLayoutTests(TestCase):
@@ -255,3 +253,181 @@ class FilesPreferenceTests(TestCase):
         self.client.logout()
         response = self.client.post(reverse('account-bot-order'), data=json.dumps({'bot_order': []}), content_type='application/json')
         self.assertEqual(response.status_code, 401)
+
+
+class SavedLibraryTests(TestCase):
+    """Member-scoped Saved Library: lightweight references, collections, saved searches, availability, and pruning."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='saver', password='password')
+        self.company = Organization.objects.create(name='Alpha', slug='alpha')
+        self.second_company = Organization.objects.create(name='Beta', slug='beta')
+        self.member = Membership.objects.create(user=self.user, organization=self.company)
+        self.second_member = Membership.objects.create(user=self.user, organization=self.second_company)
+        self.colleague_user = User.objects.create_user(username='peer', password='password')
+        self.colleague = Membership.objects.create(user=self.colleague_user, organization=self.company)
+        self.loner = User.objects.create_user(username='loner-lib', password='password')
+        self.conv = '10000000-0000-4000-8000-000000000001'
+        self.msg = '20000000-0000-4000-8000-000000000002'
+        self.bot = '30000000-0000-4000-8000-000000000003'
+
+    def _post(self, url, payload):
+        return self.client.post(url, data=json.dumps(payload), content_type='application/json')
+
+    def _switch_org(self, org):
+        session = self.client.session
+        session['active_organization_id'] = str(org.id)
+        session.save()
+
+    def test_saved_library_crud_isolation_availability_and_pruning(self):
+        from .models import InboundApp, PublishedPage, SavedCollection, SavedItem, SavedSearch
+
+        list_url = reverse('account-library')
+        items_url = reverse('account-library-items')
+        colls_url = reverse('account-library-collections')
+        searches_url = reverse('account-library-searches')
+        prune_url = reverse('account-library-prune')
+
+        # Signed out and companyless requests fail closed.
+        self.assertEqual(self.client.get(list_url).status_code, 401)
+        self.assertEqual(self._post(items_url, {}).status_code, 401)
+        self.client.force_login(self.loner)
+        self.assertEqual(self.client.get(list_url).status_code, 404)
+        self.assertEqual(self._post(colls_url, {'name': 'Work'}).status_code, 404)
+
+        self.client.force_login(self.user)
+        self._switch_org(self.company)
+
+        # Create, rename, and duplicate-check a collection.
+        res = self._post(colls_url, {'name': 'Research'})
+        self.assertEqual(res.status_code, 201)
+        col_id = res.json()['collection']['id']
+        self.assertEqual(self._post(colls_url, {'name': 'Research'}).status_code, 409)
+        col_detail = reverse('account-library-collection', args=[col_id])
+        self.assertEqual(self._post(col_detail, {'action': 'rename', 'name': 'Q1 Notes'}).status_code, 200)
+
+        # Create backing PublishedPage and InboundApp (one active, one stopped).
+        active_page = PublishedPage.objects.create(
+            membership=self.member, page_id='pageactive000000000001', title='Active Board',
+            source='', module='', data={}, runtime=1, digest='a' * 64,
+            state=PublishedPage.State.ACTIVE, visibility=InboundApp.Visibility.COMPANY,
+        )
+        stopped_app = InboundApp.objects.create(
+            membership=self.member, app_id='appstopped000000000001', id_digest='b' * 64,
+            name='Old App', port=8080, command=['python3'], cwd='',
+            state=InboundApp.State.STOPPED, visibility=InboundApp.Visibility.COMPANY,
+        )
+
+        # Save all four kinds cleanly.
+        chat_res = self._post(items_url, {
+            'kind': 'chat', 'title': 'Launch plan', 'collection_id': col_id,
+            'metadata': {'conversation': self.conv, 'bot': self.bot, 'bot_name': 'Planner'},
+        })
+        self.assertEqual(chat_res.status_code, 201)
+        chat_id = chat_res.json()['item']['id']
+
+        # Duplicate save updates idempotently instead of creating a second row.
+        dup_res = self._post(items_url, {
+            'kind': 'chat', 'title': 'Launch plan v2',
+            'metadata': {'conversation': self.conv, 'bot': self.bot, 'bot_name': 'Planner'},
+        })
+        self.assertEqual(dup_res.status_code, 200)
+        self.assertEqual(dup_res.json()['item']['id'], chat_id)
+        self.assertEqual(dup_res.json()['item']['collection_id'], col_id)
+
+        msg_res = self._post(items_url, {
+            'kind': 'message', 'title': 'Key finding',
+            'metadata': {'conversation': self.conv, 'message': self.msg, 'bot': self.bot, 'snippet': 'Summary text', 'turn': 2},
+        })
+        self.assertEqual(msg_res.status_code, 201)
+
+        file_res = self._post(items_url, {
+            'kind': 'file', 'title': 'report.md',
+            'metadata': {'path': 'reports/report.md', 'file_type': 'text/markdown'},
+        })
+        self.assertEqual(file_res.status_code, 201)
+        nested_file_res = self._post(items_url, {
+            'kind': 'file', 'title': 'page.json',
+            'metadata': {'path': 'reports/sub/deck.page.json'},
+        })
+        self.assertEqual(nested_file_res.status_code, 201)
+
+        dash_ok_res = self._post(items_url, {
+            'kind': 'dashboard', 'title': 'Active Board',
+            'metadata': {'page_id': str(active_page.id), 'dashboard_kind': 'page'},
+        })
+        self.assertEqual(dash_ok_res.status_code, 201)
+        self.assertTrue(dash_ok_res.json()['item']['available'])
+
+        dash_stopped_res = self._post(items_url, {
+            'kind': 'dashboard', 'title': 'Old App',
+            'metadata': {'app_id': str(stopped_app.id), 'dashboard_kind': 'app'},
+        })
+        self.assertEqual(dash_stopped_res.status_code, 201)
+        self.assertFalse(dash_stopped_res.json()['item']['available'])
+        self.assertTrue(dash_stopped_res.json()['item']['unavailable_reason'])
+
+        # Validation rejects invalid kinds, traversal paths, unknown metadata keys, and tenant spoofing.
+        for bad in (
+            {'kind': 'folder', 'title': 'Nope', 'metadata': {'path': 'a.txt'}},
+            {'kind': 'file', 'title': 'Escape', 'metadata': {'path': '../secret.txt'}},
+            {'kind': 'file', 'title': 'Abs', 'metadata': {'path': '/etc/passwd'}},
+            {'kind': 'chat', 'title': 'Bad', 'metadata': {'conversation': 'not-a-uuid'}},
+            {'kind': 'file', 'title': 'Copy', 'metadata': {'path': 'a.txt', 'content': 'raw bytes'}},
+            {'kind': 'chat', 'title': 'Spoof', 'membership': str(self.colleague.id), 'metadata': {'conversation': self.conv}},
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self._post(items_url, bad).status_code, 400)
+
+        # Saved searches CRUD.
+        srch_res = self._post(searches_url, {'query': 'budget review'})
+        self.assertEqual(srch_res.status_code, 201)
+        srch_id = srch_res.json()['search']['id']
+        self.assertEqual(
+            self._post(reverse('account-library-search', args=[srch_id]), {'action': 'rename', 'name': 'Budget'}).status_code,
+            200,
+        )
+
+        # Availability is reflected in GET /account/library.
+        listed = self.client.get(list_url).json()
+        by_title = {item['title']: item for item in listed['items']}
+        self.assertTrue(by_title['Active Board']['available'])
+        self.assertFalse(by_title['Old App']['available'])
+
+        # Colleague in same organization and same user in second organization cannot access or mutate records.
+        self.client.force_login(self.colleague_user)
+        self.assertEqual(self.client.get(list_url).json(), {'collections': [], 'items': [], 'searches': []})
+        self.assertEqual(self._post(reverse('account-library-item', args=[chat_id]), {'action': 'delete'}).status_code, 404)
+        self.assertEqual(self._post(col_detail, {'action': 'delete'}).status_code, 404)
+        self.assertEqual(self._post(reverse('account-library-search', args=[srch_id]), {'action': 'delete'}).status_code, 404)
+        self.assertEqual(self._post(items_url, {
+            'kind': 'file', 'title': 'other.txt', 'collection_id': col_id, 'metadata': {'path': 'other.txt'},
+        }).status_code, 404)
+        self.assertEqual(self._post(prune_url, {'kind': 'chat', 'conversation': self.conv}).json(), {'removed': 0})
+
+        self.client.force_login(self.user)
+        self._switch_org(self.second_company)
+        self.assertEqual(self.client.get(list_url).json(), {'collections': [], 'items': [], 'searches': []})
+        self.assertEqual(self._post(reverse('account-library-item', args=[chat_id]), {'action': 'delete'}).status_code, 404)
+
+        # Deleting a collection preserves saved items (collection_id -> None) and underlying objects.
+        self._switch_org(self.company)
+        self.assertEqual(self._post(col_detail, {'action': 'delete'}).status_code, 200)
+        self.assertFalse(SavedCollection.objects.filter(id=col_id).exists())
+        self.assertIsNone(SavedItem.objects.get(id=chat_id).collection_id)
+        self.assertTrue(PublishedPage.objects.filter(id=active_page.id).exists())
+        self.assertTrue(InboundApp.objects.filter(id=stopped_app.id).exists())
+
+        # Removing a saved item does not delete the backing page.
+        dash_ok_id = dash_ok_res.json()['item']['id']
+        self.assertEqual(self._post(reverse('account-library-item', args=[dash_ok_id]), {'action': 'delete'}).status_code, 200)
+        self.assertTrue(PublishedPage.objects.filter(id=active_page.id).exists())
+
+        # Pruning removes stale chat/message and folder-prefix file references.
+        self.assertEqual(self._post(prune_url, {'kind': 'chat', 'conversation': self.conv}).json(), {'removed': 2})
+        self.assertEqual(self._post(prune_url, {'kind': 'file', 'path': 'reports'}).json(), {'removed': 2})
+        self.assertEqual(SavedItem.objects.filter(id__in=[chat_id, msg_res.json()['item']['id'], file_res.json()['item']['id'], nested_file_res.json()['item']['id']]).count(), 0)
+
+        # Deleting a saved search removes only that row.
+        self.assertEqual(self._post(reverse('account-library-search', args=[srch_id]), {'action': 'delete'}).status_code, 200)
+        self.assertFalse(SavedSearch.objects.filter(id=srch_id).exists())

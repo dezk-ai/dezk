@@ -1,6 +1,7 @@
 /* File management mutations: new folders, rename, move, Trash, restore, purge, and multi-select. */
 import {checkComputer} from '../computer-state';
 import {askBeforeTrash} from '../files-preferences';
+import {pruneLibrary} from '../library-store';
 import {relist, toggle} from './listing';
 import {overlayTrash, sessionCsrf, sessionStatus} from './model';
 import {dispatch, entryOf, getEpoch, getState, run} from './store';
@@ -117,6 +118,7 @@ export async function trashPath(path: string) {
   if (!entry || entry.kind !== 'file' && entry.kind !== 'directory') return;
   await act('Moving to Trash…', 'trash', {path}, async (value: {generation: number; id: string; items: number}) => {
     forget(path, null);
+    void pruneLibrary({kind: 'file', path});
     finished(`Moved ${nameOf(path)}${entry.kind === 'directory' ? ` and ${itemsLabel(value.items)} in it` : ''} to Trash.`,
       [{id: value.id, name: nameOf(path)}]);
     dispatch({type: 'TRASH_INVALIDATE'});
@@ -212,6 +214,7 @@ export async function changePicked(kind: 'move' | 'trash', selected: string[], f
         const value = await change<{generation: number; id: string; items: number}>('trash', {path});
         if (!current()) return;
         forget(path, null);
+        void pruneLibrary({kind: 'file', path});
         undo.unshift({id: value.id, name: nameOf(path)});
         dispatch({type: 'TRASH_INVALIDATE'});
       }

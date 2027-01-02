@@ -8,7 +8,8 @@ import {AgentApps} from '../bots';
 import {ConversationArtifacts} from '../conversation-artifacts';
 import {ConnectionNotice} from '../chat-notices';
 import {ComposerLine} from '../composer-line';
-import {ConversationTitle} from '../conversation-title';
+import {ConversationTitle, useConversationTitle} from '../conversation-title';
+import {StarButton} from '../library-store';
 import {NavIcon} from '../nav-icons';
 import {PastConversations} from '../past-conversations';
 import {RegionBoundary} from '../region-boundary';
@@ -59,6 +60,16 @@ function NoModelNotice({available, onOpenModels}: {available: boolean | null; on
       : 'Ask a company administrator to choose a model in Admin → Models before starting a chat.'}</p>
     {onOpenModels && <button type="button" className="primary" onClick={onOpenModels}>Open Admin → Models</button>}
   </section>;
+}
+
+function ChatStarButton() {
+  const titleState = useConversationTitle();
+  const listed = useListedBots();
+  const current = listed.bots.find(bot => bot.id === listed.current);
+  if (!titleState.conversation) return null;
+  const label = (titleState.title || current?.name || 'Conversation').trim();
+  return <StarButton kind="chat" title={label}
+    metadata={{conversation: titleState.conversation, ...(current ? {bot: current.id, bot_name: current.name} : {})}}/>;
 }
 
 /* A crash in a small part of the stage leaves the conversation and the message box, which are roots of their own, in the page. */
@@ -136,6 +147,7 @@ export const ChatStage = memo(function ChatStage({
         {/* Where the header is the control (a room, the split layout), it holds the computer chip too. */}
         {/* Owner, 2026-11-07: the shown agent's running apps, as a count that opens them. */}
         <Part name="The chat header">
+          {!phone && headerControls && !roomOpen && <ChatStarButton/>}
           {!phone && headerControls && !roomOpen && <AgentApps/>}
           {!phone && headerControls && !roomOpen && <ConversationArtifacts/>}
           {!phone && headerControls && showComputer && computerChip}
@@ -159,6 +171,7 @@ export const ChatStage = memo(function ChatStage({
       onOpen={onToggleAgentSettings}
       computer={showComputer && !headerControls ? computerChip : undefined}>
       <ConversationTitle/>
+      {!headerControls && !nonBotPanel && <ChatStarButton/>}
       {!headerControls && <RunStrip/>}
       {!headerControls && <AgentApps/>}
       {!headerControls && <ConversationArtifacts/>}

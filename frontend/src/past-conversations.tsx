@@ -2,6 +2,7 @@
  * The agent's ⋯ menu opens this list; the chat controller registers the two chat edge calls. */
 import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {checkTitle, TitleRefused} from './conversation-title';
+import {StarButton} from './library-store';
 
 export type PastConversation = {conversation: string; title: string; renamed: boolean; turns: number; updated: number | null};
 type PastPage = {conversations: PastConversation[]; next_before: number | null};
@@ -173,6 +174,8 @@ export function PastConversations() {
           : <>
               <span className="past-conversation-text"><strong>{item.title || 'Untitled conversation'}</strong>
                 <span className="muted small num">{meta}</span></span>
+              <StarButton kind="chat" title={item.title || 'Untitled conversation'} disabled={!!busy}
+                metadata={{conversation: item.conversation, ...(agent ? {bot: agent.bot, bot_name: agent.name} : {})}}/>
               <button type="button" className="secondary" disabled={!!busy}
                 ref={el => { if (el) renameButtons.current.set(item.conversation, el); else renameButtons.current.delete(item.conversation); }}
                 onClick={() => startRename(item)}>Rename</button>

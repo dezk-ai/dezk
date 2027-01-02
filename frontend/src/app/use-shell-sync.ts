@@ -9,6 +9,7 @@ import {setReadAloudCompany} from '../read-aloud';
 import {isRightSidebarOverlay} from '../right-sidebar/model';
 import {closeRightSidebarOverlay, dispatchRightSidebar, getRightSidebarState, openRightSidebarOverlay, useRightSidebarOverlay} from '../right-sidebar/store';
 import {formatRoute, parseRoute, type Drawer, type Tab} from '../route';
+import {librarySectionOf, type LibrarySection} from '../library-store';
 import type {SecurityOverview} from '../security';
 import {loadSetup} from '../setup-todos';
 import {classifyDrawer} from '../sidebar/model';
@@ -122,6 +123,7 @@ export function useDrawerNavigation({
   const {drawers, companyTabs, companyTab} = caps;
   const extensionDrawer = (name: Drawer | null) => drawers.some(item => item.id === name);
   const available = (name: Drawer) => name === 'connectors' || name === 'account' || (name === 'apps' && Boolean(member))
+    || (name === 'library' && Boolean(member))
     || (name === 'alerts' && Boolean(shell.alerts && member))
     || (shell.chat && (name === 'chat-bots' || name === 'agent-settings'))
     || extensionDrawer(name) || (name === 'settings' && shell.settings) || (name === 'activity' && Boolean(shell.activity));
@@ -139,6 +141,7 @@ export function useDrawerNavigation({
   // The open Account page or Agent settings tab, carried in the route's section.
   const [accountPage, setAccountPage] = useState<AccountPage | null>(oldPage ? oldPage.id : validOpening === 'account' ? accountPageOf(initial.section) : null);
   const [agentSection, setAgentSection] = useState<AgentSection>(validOpening === 'agent-settings' ? agentSectionOf(initial.section) : 'edit');
+  const [librarySection, setLibrarySection] = useState<LibrarySection>(validOpening === 'library' ? librarySectionOf(initial.section) : 'all');
   const defaultNoticeTab: Tab | null = !notices.settings
     ? (notices.network && companyTabs.includes('network') ? 'network'
       : notices.connector_result && companyTabs.includes('connectors') ? 'connectors' : null)
@@ -151,6 +154,7 @@ export function useDrawerNavigation({
   const isAvailable = useCallback((name: Drawer) => {
     const {drawers: d, shell: s, member: m} = capsRef.current;
     return name === 'connectors' || name === 'account' || (name === 'apps' && Boolean(m))
+      || (name === 'library' && Boolean(m))
       || (name === 'alerts' && Boolean(s.alerts && m))
       || (s.chat && (name === 'chat-bots' || name === 'agent-settings'))
       || d.some(item => item.id === name) || (name === 'settings' && s.settings) || (name === 'activity' && Boolean(s.activity));
@@ -195,6 +199,7 @@ export function useDrawerNavigation({
         connectors: ['#plugins-button', '#open-navigation'],
         alerts: ['#alerts-button', '#open-navigation'],
         apps: ['#apps-button', '#advanced-button', '#open-navigation'],
+        library: ['#library-button', '#open-navigation'],
         activity: ['#activity-button', '#advanced-button', '#open-navigation'],
         settings: ['#settings-button', '#people-button', '#advanced-button', '#open-navigation'],
         'agent-settings': ['#agent-pill', '#chat-agent-settings', '#show-panel', '#open-navigation'],
@@ -259,7 +264,7 @@ export function useDrawerNavigation({
       const currentHash = location.hash.replace(/^#/, '');
       const route = parseRoute(location.hash), sectioned = drawer === 'settings' && (tab === 'security' || tab === 'network');
       const next = formatRoute({...route, drawer: routeDrawer, tab: drawer === 'settings' ? tab : null,
-        section: sectioned ? route.section : drawer === 'account' ? accountPage : drawer === 'agent-settings' ? agentSection : null});
+        section: sectioned ? route.section : drawer === 'account' ? accountPage : drawer === 'agent-settings' ? agentSection : drawer === 'library' ? (librarySection === 'all' ? null : librarySection) : null});
       if (next !== currentHash) history.replaceState(null, '', next ? '#' + next : location.pathname + location.search);
     };
     const prevDrawer = lastSyncedDrawer.current;
@@ -281,7 +286,7 @@ export function useDrawerNavigation({
       clearTimeout(timer);
       window.removeEventListener('pagehide', syncHash);
     };
-  }, [drawer, rightOverlay, tab, accountPage, agentSection]);
+  }, [drawer, rightOverlay, tab, accountPage, agentSection, librarySection]);
   useEffect(() => {
     const follow = () => {
       const route = parseRoute(location.hash);
@@ -300,6 +305,7 @@ export function useDrawerNavigation({
       if (route.tab && capsRef.current.companyTabs.includes(route.tab)) setTab(route.tab);
       if (route.drawer === 'account') setAccountPage(accountPageOf(route.section));
       if (route.drawer === 'agent-settings') setAgentSection(agentSectionOf(route.section));
+      if (route.drawer === 'library') setLibrarySection(librarySectionOf(route.section));
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -356,7 +362,7 @@ export function useDrawerNavigation({
   const lastDrawer = useRef<Drawer | null>(drawer);
   useEffect(() => {
     const was = lastDrawer.current; lastDrawer.current = drawer;
-    const page = (name: Drawer | null) => name === 'settings' || extDrawer(name) || name === 'activity' || name === 'apps';
+    const page = (name: Drawer | null) => name === 'settings' || extDrawer(name) || name === 'activity' || name === 'apps' || name === 'library';
     if (!page(was) && page(drawer)) window.dispatchEvent(new CustomEvent('platform-chat-hidden'));
     if (page(was) && !page(drawer)) window.dispatchEvent(new CustomEvent('platform-chat-shown'));
     if (was === 'agent-settings' && drawer !== 'agent-settings') {
@@ -408,7 +414,7 @@ export function useDrawerNavigation({
     }
   }, [drawer]);
 
-  return {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, tab, setTab, extensionDrawer: extDrawer, open, close, crumbList};
+  return {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, librarySection, setLibrarySection, tab, setTab, extensionDrawer: extDrawer, open, close, crumbList};
 }
 
 export function buildCompanyPages(
