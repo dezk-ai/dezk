@@ -231,7 +231,7 @@ def skill_text(request):
     raw_revision = request.GET.get('revision', '')
     revision = None
     if raw_revision != '':
-        if not raw_revision.isascii() or not raw_revision.isdigit() or int(raw_revision) < 1:
+        if len(raw_revision) > 9 or not raw_revision.isascii() or not raw_revision.isdigit() or int(raw_revision) < 1:
             raise Http404
         revision = int(raw_revision)
     if scope == 'platform':

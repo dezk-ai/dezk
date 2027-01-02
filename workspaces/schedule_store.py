@@ -383,7 +383,7 @@ class ScheduleStore:
             checked['prompt'], checked['due'], checked['every'], checked['until'], checked['rule'],
             checked['zone_id'], checked['preload_tools'])
         if paused:
-            if every is None:
+            if every is None and rule is None:
                 raise ScheduleRefused('A paused routine must repeat.', 'every',
                                       'A paused routine must repeat.')
             if preload_tools:
