@@ -19,6 +19,9 @@ from django.core.management.base import BaseCommand
 
 SEEDS = Path(settings.BASE_DIR) / 'scripts' / 'platform_skill_seeds'
 SCAN = Path(settings.BASE_DIR) / 'seed-scan.json'
+# Seeds intentionally restored after an earlier retirement. Upgraded installs republish one
+# only when the release ships a new safe-scanned digest; retiring that digest keeps it retired.
+RESTORED_SEEDS = frozenset({'meeting-recap'})
 
 
 def seed_bundles(root=SEEDS):
@@ -42,7 +45,7 @@ def scanned():
     return seeds if type(seeds) is dict else {}
 
 
-def refresh(operator, reason, names=None):
+def refresh(operator, reason, names=None, republish=RESTORED_SEEDS):
     from tenancy import platform_skills as library
     from tenancy.models import PlatformSkill
     from tenancy.operator_actions import ConsoleDenied
@@ -56,9 +59,12 @@ def refresh(operator, reason, names=None):
         newest = rows.order_by('-revision').first()
         if rows.filter(digest=digest, state=PlatformSkill.State.PUBLISHED).exists():
             kept += 1
-        elif newest is not None and newest.state == PlatformSkill.State.RETIRED:
-            left_out.append({'name': name, 'why': 'retired'})
-        elif (entry := scans.get(name)) is None or entry.get('digest') != digest:
+            continue
+        if newest is not None and newest.state == PlatformSkill.State.RETIRED:
+            if name not in republish or rows.filter(digest=digest).exists():
+                left_out.append({'name': name, 'why': 'retired'})
+                continue
+        if (entry := scans.get(name)) is None or entry.get('digest') != digest:
             left_out.append({'name': name, 'why': 'no-scan'})
         elif entry.get('verdict') != 'safe':
             left_out.append({'name': name, 'why': 'scan-refused'})
