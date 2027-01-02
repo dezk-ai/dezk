@@ -37,6 +37,7 @@ from . import (
     release_notes,
     retention_views,
     rooms,
+    routine_inbox_views,
     security_views,
     service_health,
     session_limit_views,
@@ -96,6 +97,7 @@ _PUBLIC_AND_ACCOUNT_URLS = [
     path('account/library/searches', library_views.library_searches, name='account-library-searches'),
     path('account/library/searches/<uuid:search_id>', library_views.library_search_detail, name='account-library-search'),
     path('account/library/prune', library_views.library_prune, name='account-library-prune'),
+    path('account/routine-inbox', routine_inbox_views.routine_inbox, name='account-routine-inbox'),
     path('account/model/api/', bot_model.model_api, name='bot-model-api'),
     path('account/colleagues/api/', colleagues.colleagues_api, name='colleagues-api'),
 ]

@@ -886,3 +886,85 @@ class HistoryAndSearchMixin:
         if self.authorize(self.tenant, subject, 'history', conversation, None) is not True:
             raise ProviderDenied('Content access denied.')
         return {'turns': turns, 'next_before': turns[0]['cursor'] if len(rows) > limit else None}
+
+    def routine_run_summaries(self, subject, conversation, messages, *, summary_limit=220):
+        """Read compact status and summary excerpts for scheduled routine turns in one owned conversation."""
+        subject, conversation = identifier(subject), identifier(conversation)
+        wanted = [identifier(message) for message in messages]
+        if not wanted:
+            return {}
+        limit_codes = frozenset({'turn-time-limit', 'tool-round-limit', 'model-answer-empty'})
+        cipher = self.key(subject, 'history', conversation)
+        with self.read_snapshot():
+            try:
+                self.read(cipher, subject, conversation, conversation, 'conversation', 0)
+            except ProviderDenied:
+                return {}
+            cursors = {}
+            for message in wanted:
+                row = self.records.execute(Op.TURN_CURSOR_SELECT, (subject, conversation, message)).fetchone()
+                if row is not None:
+                    cursors[message] = row[0]
+            if not cursors:
+                return {}
+            found_ids = list(cursors)
+            turns = []
+            with self._prefetched(subject, conversation, found_ids, include_feedback=False):
+                for message in found_ids:
+                    try:
+                        turn = dict(
+                            self._history_turn(
+                                cipher, subject, conversation, message,
+                                prior=True, include_details=True, include_feedback=False,
+                            ),
+                            cursor=cursors[message],
+                        )
+                    except ProviderDenied:
+                        continue
+                    turns.append(turn)
+            self._add_turn_times(subject, conversation, turns)
+        if self.authorize(self.tenant, subject, 'history', conversation, None) is not True:
+            raise ProviderDenied('Content access denied.')
+        summaries = {}
+        for turn in turns:
+            outcome = turn.get('outcome') or 'incomplete'
+            failure = turn.get('failure') if isinstance(turn.get('failure'), dict) else None
+            failure_code = failure.get('code') if failure else None
+            failure_message = failure.get('message') if failure else None
+            silent = bool(turn.get('silent'))
+            if silent:
+                status = 'nothing_to_report'
+            elif outcome in ('completed', 'unverified'):
+                status = 'completed'
+            elif outcome == 'incomplete' and not failure_code:
+                status = 'running'
+            elif failure_code in limit_codes:
+                status = 'paused'
+            elif outcome == 'canceled':
+                status = 'canceled'
+            else:
+                status = 'failed'
+            text = ' '.join((published_answer(turn) or '').split())
+            if not text and failure_message:
+                text = ' '.join(str(failure_message).split())
+            if len(text) > summary_limit:
+                text = text[:summary_limit - 1].rstrip() + '…'
+            entry = {
+                'message': turn['message'],
+                'conversation': conversation,
+                'cursor': turn['cursor'],
+                'outcome': outcome,
+                'silent': silent,
+                'status': status,
+                'summary': text,
+            }
+            if turn.get('started_at') is not None:
+                entry['started_at'] = turn['started_at']
+            if turn.get('finished_at') is not None:
+                entry['finished_at'] = turn['finished_at']
+            if failure_code:
+                entry['failure_code'] = failure_code
+            if failure_message:
+                entry['failure_message'] = str(failure_message)[:180]
+            summaries[turn['message']] = entry
+        return summaries

@@ -114,6 +114,7 @@ class PaneLayoutTests(TestCase):
         self.assertEqual(PaneLayouts.objects.get(membership=self.member).layouts, [])
 
     def test_a_layout_outside_the_closed_shape_changes_nothing(self):
+        self.assertEqual(self.post({'layouts': []}).status_code, 401)
         self.client.force_login(self.user)
         good = {'name': 'Review', 'panes': ['steps']}
         for value in ({'layouts': [{'name': 'A', 'panes': ['file:/etc/passwd']}]},
@@ -133,9 +134,6 @@ class PaneLayoutTests(TestCase):
                 self.assertEqual(self.post(value).status_code, 400)
         from .models import PaneLayouts
         self.assertFalse(PaneLayouts.objects.exists())
-
-    def test_a_signed_out_request_is_refused(self):
-        self.assertEqual(self.post({'layouts': []}).status_code, 401)
 
 
 class InterfaceModeTests(TestCase):
@@ -441,3 +439,106 @@ class SavedLibraryTests(TestCase):
         # Deleting a saved search removes only that row.
         self.assertEqual(self._post(reverse('account-library-search', args=[srch_id]), {'action': 'delete'}).status_code, 200)
         self.assertFalse(SavedSearch.objects.filter(id=srch_id).exists())
+
+
+class RoutineInboxStateTests(TestCase):
+    """Member-scoped Routine Inbox read and archive state, strictly isolated per organization and membership."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='inbox-user', password='password')
+        self.company = Organization.objects.create(name='Inbox One', slug='inbox-one')
+        self.second_company = Organization.objects.create(name='Inbox Two', slug='inbox-two')
+        self.member = Membership.objects.create(user=self.user, organization=self.company)
+        self.second_member = Membership.objects.create(user=self.user, organization=self.second_company)
+        self.colleague_user = User.objects.create_user(username='inbox-peer', password='password')
+        self.colleague = Membership.objects.create(user=self.colleague_user, organization=self.company)
+        self.loner = User.objects.create_user(username='inbox-loner', password='password')
+        self.schedule = '40000000-0000-4000-8000-000000000001'
+        self.msg1 = '50000000-0000-4000-8000-000000000001'
+        self.msg2 = '50000000-0000-4000-8000-000000000002'
+
+    def _post(self, url, payload):
+        return self.client.post(url, data=json.dumps(payload), content_type='application/json')
+
+    def _switch_org(self, org):
+        member = self.member if org == self.company else self.second_member
+        session = self.client.session
+        session['company_membership'] = str(member.pk)
+        session.save()
+
+    def test_routine_inbox_state_crud_isolation_and_non_destructive_archive(self):
+        url = reverse('account-routine-inbox')
+
+        # Signed out and companyless requests fail closed.
+        self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self._post(url, {}).status_code, 401)
+        self.client.force_login(self.loner)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+        self.client.force_login(self.user)
+        self._switch_org(self.company)
+        self.assertEqual(self.client.get(url).json(), {'states': {}})
+
+        # Mark read and unread.
+        res = self._post(url, {
+            'action': 'mark_read',
+            'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1}],
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()['states'][self.msg1]['read'])
+        self.assertFalse(res.json()['states'][self.msg1]['archived'])
+
+        res = self._post(url, {
+            'action': 'mark_unread',
+            'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1}],
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()['states'][self.msg1]['read'])
+
+        # Batch archive marks both read and archived.
+        res = self._post(url, {
+            'action': 'archive',
+            'entries': [
+                {'schedule_id': self.schedule, 'message_id': self.msg1},
+                {'schedule_id': self.schedule, 'message_id': self.msg2},
+            ],
+        })
+        self.assertEqual(res.status_code, 200)
+        for msg in (self.msg1, self.msg2):
+            self.assertTrue(res.json()['states'][msg]['archived'])
+            self.assertTrue(res.json()['states'][msg]['read'])
+
+        # Restore unarchives while keeping read state.
+        res = self._post(url, {
+            'action': 'unarchive',
+            'entries': [{'schedule_id': self.schedule, 'message_id': self.msg2}],
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()['states'][self.msg2]['archived'])
+        self.assertTrue(res.json()['states'][self.msg2]['read'])
+
+        # Validation rejects unknown actions, bad UUIDs, unexpected fields, and empty/oversized batches.
+        for bad in (
+            {'action': 'delete', 'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1}]},
+            {'action': 'archive', 'entries': []},
+            {'action': 'archive', 'entries': [{'schedule_id': 'bad', 'message_id': self.msg1}]},
+            {'action': 'archive', 'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1}], 'membership': str(self.colleague.id)},
+            {'action': 'archive', 'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1, 'extra': 1}]},
+            {'action': 'archive', 'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1}] * 101},
+        ):
+            with self.subTest(bad=bad):
+                self.assertEqual(self._post(url, bad).status_code, 400)
+
+        # Colleague in same organization and same user in second organization are isolated.
+        self.client.force_login(self.colleague_user)
+        self.assertEqual(self.client.get(url).json(), {'states': {}})
+        self._post(url, {'action': 'unarchive', 'entries': [{'schedule_id': self.schedule, 'message_id': self.msg1}]})
+
+        self.client.force_login(self.user)
+        self._switch_org(self.second_company)
+        self.assertEqual(self.client.get(url).json(), {'states': {}})
+
+        self._switch_org(self.company)
+        listed = self.client.get(url).json()['states']
+        self.assertTrue(listed[self.msg1]['archived'])
+        self.assertFalse(listed[self.msg2]['archived'])

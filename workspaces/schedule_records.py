@@ -242,3 +242,12 @@ class ScheduleOperation(Enum):
         'SELECT s.subject,s.conversation,s.fired_message,s.fired_at FROM schedules s WHERE s.tenant=%s AND '
         's.fired_message IS NOT NULL AND s.fired_at<%s AND (s.fired_at>%s OR (s.fired_at=%s AND '
         's.fired_message>%s)) ORDER BY s.fired_at,s.fired_message LIMIT %s')
+    OWNER_INBOX_SELECT = (
+        'SELECT * FROM schedules WHERE tenant=%s AND subject=%s '
+        "AND (state='pending' OR fired_count > 0) "
+        'ORDER BY COALESCE(fired_at, created) DESC LIMIT %s')
+    OWNER_INBOX_TURNS_SELECT = (
+        'SELECT st.schedule, st.message, st.started FROM schedule_turns st '
+        'JOIN schedules s ON s.id = st.schedule '
+        'WHERE s.tenant=%s AND s.subject=%s AND st.sequence=0 '
+        'ORDER BY st.started DESC LIMIT %s')

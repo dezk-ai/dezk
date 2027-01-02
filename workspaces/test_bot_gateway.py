@@ -112,6 +112,8 @@ class BotGatewayTests(TestCase):
             with self.subTest(query=query, cursor=cursor), self.assertRaises(ProviderDenied):
                 self.gateway.conversation_search(self.cookie, query, cursor)
         self.assertEqual(len(self.calls), count)
+        self.gateway.routine_inbox(self.cookie)
+        self.assertEqual(self.calls[-1], {'action': 'routine_inbox', 'cookie': self.cookie})
 
     def test_dispatch_binding_mismatch_is_denied(self):
         gateway = BotGateway(content=self.content,

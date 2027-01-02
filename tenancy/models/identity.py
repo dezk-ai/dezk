@@ -530,6 +530,39 @@ class SavedSearch(models.Model):
         ]
 
 
+class RoutineInboxState(models.Model):
+    """Member-scoped read and archive state for scheduled routine turns.
+
+    Archiving a turn hides it from the Routine Inbox without modifying or
+    deleting conversation history or activity records.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="routine_inbox_states")
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="routine_inbox_states")
+    schedule_id = models.UUIDField()
+    message_id = models.UUIDField()
+    read_at = models.DateTimeField(null=True, blank=True)
+    archived_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = "tenancy"
+        ordering = ["-updated_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "message_id"],
+                name="uniq_routine_inbox_member_msg",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["organization", "membership", "schedule_id"],
+                name="routine_inbox_org_mem_sch_idx",
+            ),
+        ]
+
+
 class ActivitySettingChange(models.Model):
     """One immutable record of a security administrator changing a company
     activity setting (ADR 0178): presence on or off, or the run retention."""

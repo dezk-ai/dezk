@@ -447,6 +447,32 @@ class ScheduleStore:
         return {row['id']: row['fired_message'] for row in rows if row['fired_message'] is not None}
 
     @stored(readonly=True)
+    def owner_inbox(self, owner, *, limit=50, turns_limit=400):
+        """Return the owner's routines (pending or previously fired) and recent run turn ids grouped by schedule."""
+        owner = self._owner(owner)
+        rows = self.records.execute(
+            ScheduleOperation.OWNER_INBOX_SELECT,
+            (owner['tenant'], owner['subject'], int(limit)),
+        ).fetchall()
+        schedules = []
+        for row in rows:
+            item = self.view(row)
+            item['bot'] = row['bot']
+            item['fired_at'] = rfc3339(row['fired_at']) if row['fired_at'] is not None else None
+            schedules.append(item)
+        turn_rows = self.records.execute(
+            ScheduleOperation.OWNER_INBOX_TURNS_SELECT,
+            (owner['tenant'], owner['subject'], int(turns_limit)),
+        ).fetchall()
+        turns_by_schedule = {}
+        for row in turn_rows:
+            turns_by_schedule.setdefault(row['schedule'], []).append({
+                'message': row['message'],
+                'started': row['started'],
+            })
+        return schedules, turns_by_schedule
+
+    @stored(readonly=True)
     def recall(self, owner, conversation, now=None):
         """The model's list: the pending schedules, then those that ended in
         the last `RECALL_SECONDS`, newest first, each with how it ended."""

@@ -25,6 +25,7 @@ test('classifyDrawer categorizes embedded pages, overlay drawers, and modals exp
   expect(classifyDrawer('activity', [])).toBe('embedded-page');
   expect(classifyDrawer('apps', [])).toBe('embedded-page');
   expect(classifyDrawer('library', [])).toBe('embedded-page');
+  expect(classifyDrawer('routines', [])).toBe('embedded-page');
   expect(classifyDrawer('custom-page' as any, ['custom-page'])).toBe('embedded-page');
   expect(classifyDrawer('connectors', [])).toBe('overlay-drawer');
   expect(classifyDrawer('alerts', [])).toBe('overlay-drawer');
@@ -135,7 +136,7 @@ test('resolveSidebarPanelItems and resolveBackTarget compute uniform panel state
 
 test('resolveSidebarDestinations produces one canonical ordered list with uniform active state', () => {
   const shell = {
-    alerts: true, activity: true, settings: true,
+    chat: true, alerts: true, activity: true, settings: true,
     company_tabs: ['overview', 'people', 'security'],
   } as unknown as Bootstrap['shell'];
   const member = {organization: 'Acme'} as unknown as Bootstrap['member'];
@@ -149,6 +150,7 @@ test('resolveSidebarDestinations produces one canonical ordered list with unifor
     ['alerts', 'work', 'overlay-drawer', false, false],
     ['connectors', 'work', 'overlay-drawer', false, false],
     ['library', 'work', 'embedded-page', false, false],
+    ['routines', 'work', 'embedded-page', false, false],
     ['apps', 'company', 'embedded-page', false, true],
     ['activity', 'company', 'embedded-page', false, true],
     ['people', 'company', 'embedded-page', false, true],
