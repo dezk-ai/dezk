@@ -17,6 +17,8 @@ This product includes or is built with third-party software under these licences
 - jszip, used under the MIT License (it is also offered under GPL-3.0-or-later).
 - pako, under the MIT License and the zlib License.
 - SheetJS xlsx 0.20.3, under the Apache License 2.0.
+- TinyASR (dkaraush/tinyasr, commit 8fe38ebb62eb4a3e20956a19eebe41331d333bcf: tinyasr.wasm, tinyasr-relaxed.wasm,
+  and models/en.tzf.gz), under the Apache License 2.0.
 - The IBM Plex, JetBrains Mono and Noto fonts, under the SIL Open Font License 1.1, with their reserved
   font names.
 - Model provider icons from LobeHub icons, under the MIT License. The logos are trademarks of their owners.

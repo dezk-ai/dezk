@@ -109,8 +109,9 @@ export type Bootstrap = {
     // ADR 0178: the member holds the Activity viewer role.
     activity?: boolean;
     // ADR 0305: the browser voices that read-aloud may use; absent from an older server.
-    voice?: {browser_voices: BrowserVoices; dictation?: boolean; provider_voice?: boolean;
-      voice_name?: string; voice_choices?: string[]; wake_word?: boolean; streaming_dictation?: boolean};
+    voice?: {browser_voices: BrowserVoices; dictation?: boolean; dictation_engine?: 'off' | 'provider' | 'local';
+      provider_voice?: boolean; voice_name?: string; voice_choices?: string[]; wake_word?: boolean;
+      streaming_dictation?: boolean};
   };
   // docs/editions.md (amendment of 2026-11-26): a web extension adds its own entries to the account, shell and notices parts
   // (tenancy.bootstrap_view.extended); only its modules read them.

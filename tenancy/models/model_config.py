@@ -629,11 +629,17 @@ class SpeechSetting(models.Model):
         LOCAL_ONLY = "local_only", "Local only"
         OFF = "off", "Off"
 
+    class DictationEngine(models.TextChoices):
+        PROVIDER = "provider", "Speech provider"
+        LOCAL = "local", "On-device in browser (TinyASR, English)"
+
     organization = models.OneToOneField(Organization, on_delete=models.PROTECT, primary_key=True,
                                         related_name="speech_setting")
     browser_voices = models.CharField(max_length=16, choices=BrowserVoices,
                                       default=BrowserVoices.LOCAL_AND_ONLINE)
     dictation = models.BooleanField(default=False, db_default=False)
+    dictation_engine = models.CharField(max_length=16, choices=DictationEngine,
+                                        default=DictationEngine.PROVIDER, db_default=DictationEngine.PROVIDER)
     key = models.ForeignKey("ModelKey", null=True, blank=True, on_delete=models.PROTECT, related_name="speech_settings")
     base_url = models.CharField(max_length=256, blank=True, default="", db_default="")
     model = models.CharField(max_length=128, blank=True, default="", db_default="")

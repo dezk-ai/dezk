@@ -191,6 +191,9 @@ VAD_ASSETS = {
     'tenancy/chat-assets/vad/melspectrogram.onnx': ('application/octet-stream', 2 * 1024 * 1024, None),
     'tenancy/chat-assets/vad/embedding_model.onnx': ('application/octet-stream', 3 * 1024 * 1024, None),
     'tenancy/chat-assets/vad/hey_dezk.onnx': ('application/octet-stream', 1024 * 1024, None),
+    'tenancy/chat-assets/vad/tinyasr.wasm': ('application/wasm', 2 * 1024 * 1024, b'\x00asm'),
+    'tenancy/chat-assets/vad/tinyasr-relaxed.wasm': ('application/wasm', 2 * 1024 * 1024, b'\x00asm'),
+    'tenancy/chat-assets/vad/tinyasr-en.tzf.gz': ('application/octet-stream', 40 * 1024 * 1024, b'\x1f\x8b'),
 }
 # Compiled main chat bundle (Vite IIFE): bounded separately at 4 MiB so general static assets
 # keep the 2 MiB limit.

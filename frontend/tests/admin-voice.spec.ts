@@ -83,14 +83,14 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   await keyField.selectOption('k2');
   await page.getByRole('button', {name: 'Turn dictation on'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · Team speech server · whisper-large-v3-turbo');
-  expect(saves).toEqual([{dictation: true, key: 'k2', base_url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo'}]);
+  expect(saves).toEqual([{dictation: true, dictation_engine: 'provider', key: 'k2', base_url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3-turbo'}]);
   // Switching to OpenAI clears the Groq key selection and saves cleanly with the OpenAI API key.
   await providerField.selectOption('openai');
   await expect(keyField).toHaveValue('');
   await keyField.selectOption('k1');
   await page.getByRole('button', {name: 'Save changes'}).click();
   await expect(dictationRow.locator('.connector-status')).toHaveText('On · OPENAI 2 · gpt-4o-mini-transcribe');
-  expect(saves[1]).toEqual({dictation: true, key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'});
+  expect(saves[1]).toEqual({dictation: true, dictation_engine: 'provider', key: 'k1', base_url: '', model: 'gpt-4o-mini-transcribe'});
   // ADR 0305 unified Read aloud card: Off / Browser voices / Company voice in one row.
   const readAloudRow = page.locator('#voice-read-aloud');
   await expect(readAloudRow.locator('.connector-status')).toHaveText('Browser voices · Local and online');
@@ -103,7 +103,8 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   await expect(page.getByLabel('Speech model').locator('option')).toHaveCount(4);
   await expect(page.locator('#voice-output-voice')).toHaveCount(0);
   // ElevenLabs and Deepgram presets use an OpenAI-compatible key with fixed URLs and curated voices.
-  await expect(providerField.locator('option')).toHaveCount(6);
+  await expect(providerField.locator('option')).toHaveCount(7);
+  await expect(providerField.locator('option[value="local"]')).toHaveText('On-device in browser (TinyASR, English)');
   await expect(providerField.locator('option[value="dezk-managed-ai"]')).toHaveText('Dezk Managed AI');
   await expect(page.getByLabel('Voice provider').locator('option[value="dezk-managed-ai"]')).toHaveText('Dezk Managed AI');
   await page.getByLabel('Voice provider').selectOption('dezk-managed-ai');
@@ -192,4 +193,16 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   const auto = page.getByRole('checkbox', {name: /Auto-read replies/});
   const [check, label] = [(await auto.boundingBox())!, (await page.locator('#read-aloud-auto + span').boundingBox())!];
   expect([check.x + check.width <= label.x, Math.abs(check.y - label.y) < 12]).toEqual([true, true]);
+  // On-device TinyASR dictation hides key/model fields and saves cleanly without a company key.
+  await page.route('**/company/voice-settings', async route => {
+    const change = route.request().postDataJSON(); saves.push(change);
+    await route.fulfill({json: {...snapshot, keys: [], ...change, working: true}});
+  });
+  await providerField.selectOption('local');
+  await expect(page.locator('#voice-key')).toHaveCount(0);
+  await expect(page.locator('#voice-model')).toHaveCount(0);
+  await expect(destination).toContainText('transcribed locally');
+  await page.getByRole('button', {name: 'Save changes'}).click();
+  await expect(dictationRow.locator('.connector-status')).toHaveText('On · On-device (TinyASR)');
+  expect(saves[saves.length - 1]).toEqual({dictation: true, dictation_engine: 'local'});
 });

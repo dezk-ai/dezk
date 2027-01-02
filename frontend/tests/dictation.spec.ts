@@ -119,6 +119,37 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped]))
     .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened]));
   expect(posts).toHaveLength(3);
+  // On-device TinyASR engine routes recorded clips to the local worker instead of /api/speech/transcribe.
+  await installFakeVadWorker(page);
+  await installFakeWakeWorker(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.deferMic = false;
+    w.localSttNextText = 'Check GitLab issue 1999';
+    const origDecode = w.AudioContext?.prototype?.decodeAudioData;
+    if (w.AudioContext) {
+      w.AudioContext.prototype.decodeAudioData = async () => ({
+        length: 16000,
+        numberOfChannels: 1,
+        sampleRate: 16000,
+        getChannelData: () => new Float32Array(16000),
+      });
+    }
+    w.__origDecodeAudioData = origDecode;
+    w.PlatformChatView.setDictation(true, 'local');
+  });
+  await input.fill('');
+  await recordClip();
+  await expect(input).toHaveValue('Check GitLab issue 1999');
+  expect(posts).toHaveLength(3);
+  expect(await page.evaluate(() => (window as any).localSttCalls?.length || 0)).toBe(1);
+  await page.evaluate(() => {
+    const w = window as any;
+    if (w.AudioContext && w.__origDecodeAudioData) {
+      w.AudioContext.prototype.decodeAudioData = w.__origDecodeAudioData;
+    }
+    delete w.__origDecodeAudioData;
+  });
 });
 
 test('Hands-free /voice mode listens, handles ambient noise, yields to Listen, and cleans up on errors', async ({page}) => {
