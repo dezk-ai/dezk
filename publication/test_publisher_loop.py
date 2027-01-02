@@ -93,18 +93,6 @@ class LoopTests(SimpleTestCase):
         self.assertEqual(self.published, [(('a', 'b'), False)])
 
 
-    def test_a_notice_of_waiting_work_starts_the_next_maintenance_pass_early(self):
-        wake = Wake(self.clock)
-        self.loop = self.make_loop(wake)
-        self.settle()
-        for seconds, expected in ((.3, 1), (3, 3.2)):  # A second after the last pass, or at the shortest wait.
-            self.clock.seconds, wake.notified = seconds, 'authority-due'
-            self.loop.wait()
-            self.loop.wait()
-            self.assertEqual(self.clock.seconds, expected)
-            self.loop.step()
-            self.assertEqual(self.loop.maintenance_at, self.clock.seconds + 5)
-
     def test_a_full_batch_drains_before_one_combined_publication(self):
         self.loop.reader = mock.Mock(side_effect=[ChangeBatch((Change(1, 'a', 'membership'),), more=True),
                                                   ChangeBatch((Change(2, 'b', 'membership'),)), ChangeBatch(())])
@@ -119,6 +107,18 @@ class LoopTests(SimpleTestCase):
         self.assertEqual(self.published, [(('a', 'b'), False)])
         self.assertEqual(self.loop.pending, set())
         self.assertFalse(self.loop.read_requested)
+        # A notice of work that waits for its authority starts the next maintenance pass early.
+        self.clock.seconds = 0
+        wake = Wake(self.clock)
+        self.loop = self.make_loop(wake)
+        self.settle()
+        for seconds, expected in ((.3, 1), (3, 3.2)):  # A second after the last pass, or at the shortest wait.
+            self.clock.seconds, wake.notified = seconds, 'authority-due'
+            self.loop.wait()
+            self.loop.wait()
+            self.assertEqual(self.clock.seconds, expected)
+            self.loop.step()
+            self.assertEqual(self.loop.maintenance_at, self.clock.seconds + 5)
 
 
 class ReaderTests(TestCase):

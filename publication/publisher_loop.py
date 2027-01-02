@@ -62,6 +62,7 @@ class PostgresWake:
                 from control_plane.database_profile import verify_listener_identity
                 verify_listener_identity(candidate, expected)
             candidate.execute('LISTEN authority_change')
+            candidate.execute('LISTEN authority_due')
         except Exception:
             candidate.close()
             raise

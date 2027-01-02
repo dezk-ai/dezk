@@ -23,10 +23,10 @@ import time
 CHANNEL = 'runtime_change'
 # Every stream reads once: a sender started and may have lost earlier notices.
 EVERY = 'every'
-# The content service stored work that waits for its authority, such as a background job. This key goes to the
-# publisher's channel, which then does its next maintenance pass now. It names no company and grants nothing.
+# The content service stored work that waits for its authority, such as a background job. This key goes to a
+# channel of the publisher, which then does its next maintenance pass now. It names no company and grants nothing.
 AUTHORITY_DUE = 'authority-due'
-NOTIFY = ("SELECT pg_catalog.pg_notify(CASE key WHEN 'authority-due' THEN 'authority_change' "
+NOTIFY = ("SELECT pg_catalog.pg_notify(CASE key WHEN 'authority-due' THEN 'authority_due' "
           "ELSE 'runtime_change' END, key) FROM unnest(%s::text[]) AS key")
 KEY = re.compile('[0-9a-f]{32}')
 # A page that reconnects within this time learns whether its member changed while
