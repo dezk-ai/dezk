@@ -26,6 +26,7 @@ import {ProposalCard, type Proposal} from './proposal-review';
 import {poll, type Poll} from './polling';
 import {readWithTimeout} from './read-timeout';
 import {AssistantRoutines, RoutineDraftCard, RoutineResults, type Listing, type Prefill, type SuggestedRoutine} from './assistant-routines';
+import {routineCreatePrompt, routineEditDraft} from './routine-ui';
 import {AssistantSkillsPanel} from './assistant-skills';
 import {PANEL_EVENT, type PanelDetail} from './assistant-about';
 import {ADMIN_INTRO, ADMIN_NAME, adminAreaNames, adminHint, type AdminArea} from './admin-assistant';
@@ -362,6 +363,27 @@ function AssistantBots({target, topTarget, shell}: {target: HTMLElement | null; 
     setPrefill({draft, focus, key: Date.now()});
     location.hash = '#drawer=agent-settings&section=routines';
   };
+  const askAssistantRoutine = (botId: string, sentence: string): Promise<boolean> => new Promise(resolve => {
+    const detail: {bot: string; text: string; send: boolean; preserveDraft: boolean; handled: boolean; onResult: (sent: boolean) => void} = {
+      bot: botId,
+      text: routineCreatePrompt(sentence),
+      send: true,
+      preserveDraft: true,
+      handled: false,
+      onResult: sent => {
+        if (sent) window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+        resolve(sent);
+      },
+    };
+    window.dispatchEvent(new CustomEvent('platform:app-ask', {detail}));
+    if (!detail.handled) resolve(false);
+  });
+  const askAssistantEdit = (botId: string, routine: {name: string; schedule_text: string}) => {
+    window.dispatchEvent(new CustomEvent('platform:app-ask', {
+      detail: {bot: botId, text: routineEditDraft(routine.name, routine.schedule_text), send: false, preserveDraft: true},
+    }));
+    window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+  };
   return <>
     {admin && topTarget && createPortal(<AdminBotBanner shell={shell}
       onMeta={meta => setAdminMeta(prev => ({...prev, areas: meta.areas, model: meta.model}))}/>, topTarget)}
@@ -377,6 +399,8 @@ function AssistantBots({target, topTarget, shell}: {target: HTMLElement | null; 
         open={!pages.includes(which) && !(admin && adminResults)}
         target={routinesTarget}
         prefill={admin ? prefill : undefined}
+        onQuickAdd={admin ? sentence => askAssistantRoutine(current.id, sentence) : undefined}
+        onAskEdit={routine => askAssistantEdit(current.id, routine)}
         onSaved={admin ? () => setDraftSerial(value => value + 1) : undefined}
         onListing={admin ? listing => setAdminMeta(prev => ({...prev, routineCost: listing.cost})) : undefined}
         onResults={id => {

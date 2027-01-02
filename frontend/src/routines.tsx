@@ -159,9 +159,9 @@ function nextRunText(item: Routine) {
 type RoutineEdit = {preview: (id: string, spec: RoutineSpec, timezone: string) => Promise<RoutineEditResult>;
   save: (id: string, revision: number, spec: RoutineSpec, timezone: string) => Promise<RoutineEditResult>};
 // The owner (2026-10-23): a bot routine is drawn by the shared routine item (routine-ui.tsx), as an assistant's is.
-function RoutineRow({item, cancel, room, pause, run, edit, others = []}: {item: Routine; cancel: (id: string) => Promise<void>;
+function RoutineRow({item, cancel, room, pause, run, edit, askEdit, others = []}: {item: Routine; cancel: (id: string) => Promise<void>;
     room: RoomDecision; pause: (id: string, paused: boolean) => Promise<void>;
-    run?: (id: string) => Promise<void>; edit?: RoutineEdit; others?: string[]}) {
+    run?: (id: string) => Promise<void>; edit?: RoutineEdit; askEdit?: () => void; others?: string[]}) {
   const [editing, setEditing] = useState(false);
   const label = routineLabel(item);
   return <RoutineItem id={item.id} label={label} prompt={item.prompt} when={whenText(item)} paused={Boolean(item.paused)}
@@ -189,9 +189,12 @@ function RoutineRow({item, cancel, room, pause, run, edit, others = []}: {item: 
       close={() => setEditing(false)} others={others}
       preview={(spec, timezone) => edit.preview(item.id, spec, timezone)}
       save={(revision, spec, timezone) => edit.save(item.id, revision, spec, timezone)}/>}}
+    askEdit={askEdit}
     remove={{run: () => cancel(item.id), question: deleteQuestion(label)}}/>;
 }
 export function mountRoutines(container: HTMLElement, actions: {cancel: (conversation: string, id: string) => Promise<void>; add: () => void;
+  quickAdd?: (conversation: string, sentence: string) => Promise<boolean> | boolean;
+  askEdit?: (conversation: string, item: Routine, label: string, when: string) => void;
   pause?: (conversation: string, id: string, paused: boolean) => Promise<void>;
   run?: (conversation: string, id: string) => Promise<void>;
   room?: (conversation: string, id: string, digest: string) => Promise<{approved?: boolean}>;
@@ -207,6 +210,7 @@ export function mountRoutines(container: HTMLElement, actions: {cancel: (convers
     last = [conversation, items, error];
     root.render(<div key={conversation}><RoutineSection listId="chat-schedule-list"
       add={{id: 'add-routine', label: 'Add a routine', title: 'Ask the agent for a routine', disabled: !conversation, onClick: add}}
+      quickAdd={actions.quickAdd ? {disabled: !conversation, onSubmit: sentence => actions.quickAdd!(conversation, sentence)} : undefined}
       status={<>{started === conversation && conversation && <p className="muted routine-hint" role="status">Routines are made by asking the agent. Finish the request in the message box and send it.</p>}
         {error && <p role="status">{error}</p>}</>}
       empty={items === null ? (conversation ? 'Loading routines…' : 'Open a conversation to see its routines.')
@@ -216,6 +220,7 @@ export function mountRoutines(container: HTMLElement, actions: {cancel: (convers
         room={(id, digest) => actions.room ? actions.room(conversation, id, digest) : Promise.reject(new Error('unavailable'))}
         pause={(id, paused) => actions.pause ? actions.pause(conversation, id, paused) : Promise.reject(new Error('unavailable'))}
         run={actions.run ? id => actions.run!(conversation, id) : undefined}
+        askEdit={actions.askEdit ? () => actions.askEdit!(conversation, item, routineLabel(item), whenText(item)) : undefined}
         edit={actions.edit && actions.preview ? {preview: (id, spec, zone) => actions.preview!(conversation, id, spec, zone),
           save: (id, revision, spec, zone) => actions.edit!(conversation, id, revision, spec, zone)} : undefined}/>)}
       </RoutineSection></div>);

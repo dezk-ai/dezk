@@ -11,14 +11,62 @@ export class RoutineFailure extends Error {}
 const failure = (error: unknown, fallback: string) =>
   error instanceof RoutineFailure && error.message ? error.message : fallback;
 
+/** Build the plain-text create prompt from a one-sentence routine request. */
+export const routineCreatePrompt = (sentence: string) =>
+  'Set up a routine: ' + sentence.trim().replace(/\s+/g, ' ');
+
+const cleanRoutineText = (value: string) => value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Build an unsent chat draft asking the agent to edit a saved routine. */
+export function routineEditDraft(label: string, when: string) {
+  const cleanLabel = cleanRoutineText(label);
+  const cleanWhen = cleanRoutineText(when);
+  return cleanWhen ? `Edit the routine "${cleanLabel}" (${cleanWhen}): ` : `Edit the routine "${cleanLabel}": `;
+}
+
+/** Prepend an edit prompt while preserving any non-empty unsent composer draft. */
+export function mergeEditDraft(current: string, prefix: string) {
+  const kept = current.trim();
+  if (!kept || kept.startsWith(prefix.trimEnd())) return prefix;
+  return `${prefix}\n${current}`;
+}
+
 /** The Routines heading, its add button, a short note, and the list or its empty state. */
-export function RoutineSection({listId, add, note, status, empty, children}: {listId: string;
+export function RoutineSection({listId, add, note, quickAdd, status, empty, children}: {listId: string;
     add?: {id: string; label: string; title: string; disabled?: boolean; onClick: () => void}; note?: ReactNode;
+    quickAdd?: {disabled?: boolean; placeholder?: string; submitLabel?: string; onSubmit: (sentence: string) => Promise<boolean> | boolean};
     status?: ReactNode; empty?: ReactNode; children?: ReactNode}) {
+  const [quickText, setQuickText] = useState(''), [quickSending, setQuickSending] = useState(false), [quickError, setQuickError] = useState('');
+  const quickLocked = useRef(false);
+  const placeholder = quickAdd?.placeholder || 'Type what should happen and when';
+  const submitLabel = quickAdd?.submitLabel || 'Ask agent';
+  const submitQuick = async () => {
+    if (!quickAdd || quickAdd.disabled || quickLocked.current) return;
+    const sentence = quickText.trim();
+    if (!sentence) return;
+    quickLocked.current = true; setQuickSending(true); setQuickError('');
+    try {
+      const sent = await quickAdd.onSubmit(sentence);
+      if (sent) { setQuickText(''); setQuickError(''); }
+      else setQuickError('The agent cannot take a request right now. Your text was kept.');
+    } catch (error) {
+      setQuickError(failure(error, 'The agent cannot take a request right now. Your text was kept.'));
+    } finally {
+      quickLocked.current = false; setQuickSending(false);
+    }
+  };
   return <>
     <div className="section-row"><h3>Routines</h3>{add && <button id={add.id} type="button" className="icon"
       title={add.title} aria-label={add.label} disabled={add.disabled} onClick={add.onClick}>+</button>}</div>
     {note}
+    {quickAdd && <form className="routine-quick-add" onSubmit={event => { event.preventDefault(); void submitQuick(); }}>
+      <input type="text" className="routine-quick-input" aria-label={placeholder} placeholder={placeholder}
+        value={quickText} disabled={Boolean(quickAdd.disabled) || quickSending}
+        onChange={event => { setQuickText(event.target.value); if (quickError) setQuickError(''); }}/>
+      <button type="submit" className="secondary routine-quick-submit"
+        disabled={Boolean(quickAdd.disabled) || quickSending || !quickText.trim()}>{quickSending ? 'Sending…' : submitLabel}</button>
+    </form>}
+    {quickError && <p className="routine-error routine-quick-error" role="alert">{quickError}</p>}
     {status}
     <ul id={listId} className="routine-list">{empty ? <li className="chat-schedule muted routine-empty">{empty}</li> : children}</ul>
   </>;
@@ -52,13 +100,15 @@ export type RoutineItemProps = {
   pause?: (paused: boolean) => Promise<unknown>;
   /** The editor, drawn under the item while `editing`. */
   edit?: {editing: boolean; open: () => void; editor: ReactNode};
+  /** Opens a pre-filled, unsent chat prompt asking the agent to edit this routine. */
+  askEdit?: () => void;
   remove: {run: () => Promise<unknown>; question: string};
   busy?: boolean;
 };
 
 /** One routine in a compact list: name, schedule, next and last run, paused state, and its actions. */
 export function RoutineItem({id, label, prompt, when, paused, lines = [], notes, details, extra, results, run, pause, edit,
-    remove, busy = false}: RoutineItemProps) {
+    askEdit, remove, busy = false}: RoutineItemProps) {
   const [working, setWorking] = useState<'' | 'pause' | 'run'>(''), [error, setError] = useState('');
   const locked = useRef(false), editButton = useRef<HTMLButtonElement>(null), wasEditing = useRef(false);
   // A closed editor gives focus back to its Edit button.
@@ -98,6 +148,8 @@ export function RoutineItem({id, label, prompt, when, paused, lines = [], notes,
         {working === 'pause' ? (paused ? 'Resuming…' : 'Pausing…') : paused ? 'Resume' : 'Pause'}</button>}
       {edit && <button ref={editButton} type="button" className="quiet routine-edit-trigger" disabled={idle || edit.editing}
         aria-label={`Edit routine: ${label}`} aria-expanded={edit.editing} onClick={edit.open}>Edit</button>}
+      {askEdit && <button type="button" className="quiet routine-ask-edit-trigger" disabled={idle}
+        aria-label={`Ask agent to edit: ${label}`} onClick={askEdit}>Ask agent to edit</button>}
     </div>
     {edit?.editing && edit.editor}
     <ConfirmButton label={<span aria-hidden="true">×</span>} className="panel-remove-trigger routine-cancel-trigger routine-delete-trigger"

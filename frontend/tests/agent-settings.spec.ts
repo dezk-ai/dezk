@@ -654,6 +654,17 @@ test('Agent settings opens as a centered two-pane modal with keyboard nav, hash 
   await page.keyboard.press('Escape');
   await expect(page.locator('#chat-text')).toBeFocused();
 
+  // One-sentence routine input submits without clobbering an unsent chat draft.
+  await page.locator('#chat-text').fill('unsent draft text');
+  await settingsBtn.click();
+  await modal.getByRole('tab', {name: 'Routines'}).click();
+  const quickInput = modal.getByLabel('Type what should happen and when');
+  await expect(quickInput).toBeVisible();
+  await quickInput.fill('Check calendar every weekday at 8am');
+  await quickInput.press('Enter');
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#chat-text')).toHaveValue('unsent draft text');
+
   await settingsBtn.click();
   await modal.locator('.agent-sidebar-foot').getByRole('button', {name: 'Manage computer'}).click();
   await expect(modal).toBeHidden();
@@ -735,6 +746,16 @@ test('Agent settings modal Escape layering and focus trap keep inner widgets con
   await modal.locator('.routine-edit-trigger').click();
   await page.keyboard.press('Escape');
   await expect(modal.locator('.routine-edit')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(modal).toBeHidden();
+  await page.locator('#chat-text').fill('existing unsent note');
+  await page.locator('#agent-pill').click();
+  await modal.getByRole('tab', {name: 'Routines'}).click();
+  await modal.getByRole('button', {name: 'Ask agent to edit: Morning digest'}).click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#chat-text')).toBeFocused();
+  await expect(page.locator('#chat-text')).toHaveValue(/^Edit the routine "Morning digest".*\nexisting unsent note$/);
+  await page.locator('#agent-pill').click();
   await modal.getByRole('tab', {name: /^Skills(?:,|$)/}).click();
   const search = modal.getByRole('searchbox', {name: 'Search skills'});
   await search.fill('pdf');

@@ -5,6 +5,7 @@ import {PageHistory} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
 import {setRecapFacts} from '../recap';
 import {formatRoute, parseRoute} from '../route';
+import {mergeEditDraft} from '../routine-ui';
 import {RUN_STOP_EVENT} from '../run-strip';
 import {PREFETCH_FRESH_MS} from './cache';
 import {
@@ -356,16 +357,33 @@ function bindLifecycleEvents(ctx: ChatContext): void {
 
   // An own app's card hands its text to that app's agent; Send starts the turn, Edit only fills the box.
   window.addEventListener('platform:app-ask', event => {
-    const detail = (event as CustomEvent<{bot?: string; text?: string; send?: boolean} | null>).detail;
+    const detail = (event as CustomEvent<{bot?: string; text?: string; send?: boolean; preserveDraft?: boolean; onResult?: (sent: boolean) => void; handled?: boolean} | null>).detail;
+    if (detail) detail.handled = true;
     const bot = detail?.bot ?? '';
     const text = detail?.text;
     const send = detail?.send === true;
-    if (state.machine.stopped || typeof text !== 'string' || !state.knownBots.some(item => item.id === bot)) return;
+    if (state.machine.stopped || typeof text !== 'string' || !state.knownBots.some(item => item.id === bot)) {
+      detail?.onResult?.(false);
+      return;
+    }
     void (async () => {
-      await ctx.ops.selectBot(bot);
-      if (state.machine.stopped || currentBotId(state.machine) !== bot) return;
-      if (send) await composer.submit(text);
-      else { composer.setDraft(text); composer.focus(); }
+      try {
+        if (currentBotId(state.machine) !== bot) await ctx.ops.selectBot(bot);
+        if (state.machine.stopped || currentBotId(state.machine) !== bot) {
+          detail?.onResult?.(false);
+          return;
+        }
+        if (send) {
+          const sent = await composer.submit(text, detail?.preserveDraft ? {preserveDraft: true} : undefined);
+          detail?.onResult?.(sent);
+        } else {
+          composer.setDraft(detail?.preserveDraft ? mergeEditDraft(composer.getDraft(), text) : text);
+          requestAnimationFrame(() => composer.focus());
+          detail?.onResult?.(true);
+        }
+      } catch {
+        detail?.onResult?.(false);
+      }
     })();
   });
 
