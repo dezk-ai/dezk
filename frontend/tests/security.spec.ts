@@ -50,19 +50,21 @@ test('Security switches inbound apps, states their reach, and stops one app',asy
 
 test('Security island shows an invitation only in its effect reply',async({page})=>{
   const actions:string[]=[];
-  const sessionSaves:{idle_seconds:number|null;absolute_seconds:number|null}[]=[];
+  const sessionSaves:{idle_seconds:number|null;absolute_seconds:number|null;max_concurrent_sessions:number|null}[]=[];
   let sessionState={revision:null as number|null,idle_seconds:28800 as number|null,absolute_seconds:604800 as number|null,
+    max_concurrent_sessions:null as number|null,
     idle_choices:[null,1800,3600,14400,28800,86400,172800],absolute_choices:[null,43200,86400,604800,2592000],
+    concurrent_choices:[null,1,2,3,5,10],
     default:{idle_seconds:28800,absolute_seconds:604800},saved_at:''};
   await page.route('https://security.test/**',async route=>{
     const url=new URL(route.request().url());
     if(url.pathname==='/company/security/api/') return route.fulfill({json:snapshot});
     if(url.pathname==='/company/sign-in-sessions/api/'){
       if(route.request().method()==='POST'){
-        const {idle_seconds,absolute_seconds}=route.request().postDataJSON();
+        const {idle_seconds,absolute_seconds,max_concurrent_sessions}=route.request().postDataJSON();
         const rev=(sessionState.revision??0)+1;
-        sessionSaves.push({idle_seconds,absolute_seconds});
-        sessionState={...sessionState,revision:rev,idle_seconds,absolute_seconds,saved_at:`2026-12-2${rev}T20:00:00Z`};
+        sessionSaves.push({idle_seconds,absolute_seconds,max_concurrent_sessions});
+        sessionState={...sessionState,revision:rev,idle_seconds,absolute_seconds,max_concurrent_sessions,saved_at:`2026-12-2${rev}T20:00:00Z`};
       }
       return route.fulfill({json:sessionState});
     }
@@ -84,14 +86,16 @@ test('Security island shows an invitation only in its effect reply',async({page}
   // Confirmations for turning off maximum session length and turning inactivity sign-out back on.
   const card=page.locator('#sign-in-sessions');
   const maxSelect=card.locator('select[name="absolute"]'),idleSelect=card.locator('select[name="idle"]');
+  const concurrentSelect=card.locator('select[name="concurrent"]');
   const saveButton=card.getByRole('button',{name:'Save sign-in sessions'}),note=card.locator('p.muted.small');
   const maxDialog=page.getByRole('dialog',{name:'Turn off maximum session length?'});
   const idleDialog=page.getByRole('dialog',{name:'Turn on inactivity sign-out?'});
-  const saved=async(rev:number,idle:number|null,abs:number|null)=>{
+  const saved=async(rev:number,idle:number|null,abs:number|null,concurrent:number|null=null)=>{
     await expect(note).toHaveText(await page.evaluate(iso=>`Saved ${new Date(iso).toLocaleString()}.`,`2026-12-2${rev}T20:00:00Z`));
     await expect(idleSelect).toHaveValue(idle===null?'':String(idle));
     await expect(maxSelect).toHaveValue(abs===null?'':String(abs));
-    expect(sessionSaves[rev-1]).toEqual({idle_seconds:idle,absolute_seconds:abs});
+    await expect(concurrentSelect).toHaveValue(concurrent===null?'':String(concurrent));
+    expect(sessionSaves[rev-1]).toEqual({idle_seconds:idle,absolute_seconds:abs,max_concurrent_sessions:concurrent});
   };
   await maxSelect.selectOption('');
   await saveButton.click();
@@ -127,6 +131,7 @@ test('Security island shows an invitation only in its effect reply',async({page}
   await saved(4,null,604800);
   await idleSelect.selectOption('28800');
   await maxSelect.selectOption('');
+  await concurrentSelect.selectOption('3');
   await saveButton.click();
   await expect(maxDialog).toBeVisible();
   await maxDialog.getByRole('button',{name:'Turn off limit'}).click();
@@ -134,7 +139,7 @@ test('Security island shows an invitation only in its effect reply',async({page}
   expect(sessionSaves.length).toBe(4);
   await idleDialog.getByRole('button',{name:'Turn on inactivity sign-out'}).click();
   await expect(idleDialog).toHaveCount(0);
-  await saved(5,28800,null);
+  await saved(5,28800,null,3);
 });
 
 test('an emailed invitation batch reports refused addresses beside the form',async({page})=>{

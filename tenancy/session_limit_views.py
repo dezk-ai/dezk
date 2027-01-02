@@ -26,11 +26,16 @@ def session_limits_api(request):
             value = json.loads(request.body or b'{}')
         except ValueError:
             value = None
-        if type(value) is not dict or set(value) != {'idle_seconds', 'absolute_seconds', 'expected_revision'}:
+        if (type(value) is not dict
+                or not ({'idle_seconds', 'absolute_seconds', 'expected_revision'} <= set(value)
+                        <= {'idle_seconds', 'absolute_seconds', 'max_concurrent_sessions', 'expected_revision'})):
             return JsonResponse({'error': 'Invalid sign-in session request.'}, status=400)
         try:
+            kwargs = {}
+            if 'max_concurrent_sessions' in value:
+                kwargs['max_concurrent_sessions'] = value['max_concurrent_sessions']
             save_limits(member, idle_seconds=value['idle_seconds'], absolute_seconds=value['absolute_seconds'],
-                        expected_revision=value['expected_revision'])
+                        expected_revision=value['expected_revision'], **kwargs)
         except ValidationError as exc:
             return JsonResponse({'error': ' '.join(exc.messages)}, status=409)
         except (ProviderDenied, OSError, audit_sink.AuditUnavailable):

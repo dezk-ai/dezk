@@ -33,11 +33,34 @@ class SessionStoreIndexTests(TestCase):
         session = self.signed_in()
         self.assertEqual(list(SessionMembership.objects.values_list('session_key', 'membership', 'user')),
                          [(session.session_key, str(self.member.pk), str(self.user.pk))])
+        first_row = SessionMembership.objects.get(session_key=session.session_key)
+        self.assertIsNotNone(first_row.public_id)
+        self.assertIsNotNone(first_row.expires_at)
+        session['auth_method'] = 'password'
+        session.save()
+        updated_row = SessionMembership.objects.get(session_key=session.session_key)
+        self.assertEqual(updated_row.public_id, first_row.public_id)
+        self.assertEqual(updated_row.auth_method, 'password')
+        SessionMembership.objects.filter(session_key=session.session_key).update(
+            sign_in_ip='203.0.113.10',
+            last_ip='203.0.113.11',
+            sign_in_country='PL',
+            last_country='DE',
+            client_label='Chrome · macOS',
+        )
         old = session.session_key
         session.cycle_key()
         self.assertEqual(list(SessionMembership.objects.values_list('session_key', flat=True)),
                          [session.session_key])
         self.assertNotEqual(session.session_key, old)
+        rotated_row = SessionMembership.objects.get(session_key=session.session_key)
+        self.assertNotEqual(rotated_row.public_id, first_row.public_id)
+        self.assertEqual(rotated_row.sign_in_ip, '203.0.113.10')
+        self.assertEqual(rotated_row.last_ip, '203.0.113.11')
+        self.assertEqual(rotated_row.sign_in_country, 'PL')
+        self.assertEqual(rotated_row.last_country, 'DE')
+        self.assertEqual(rotated_row.client_label, 'Chrome · macOS')
+        self.assertEqual(rotated_row.auth_method, 'password')
         del session['company_membership']
         session.save()
         self.assertFalse(SessionMembership.objects.exists())

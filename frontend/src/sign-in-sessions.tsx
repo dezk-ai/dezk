@@ -6,10 +6,11 @@ import {ConfirmDialog} from './confirm';
 import {SectionFeedbackContext} from './section-feedback';
 
 type LimitValue = number | null;
-type Snapshot = {revision: number | null; idle_seconds: LimitValue; absolute_seconds: LimitValue; idle_choices: LimitValue[];
-  absolute_choices: LimitValue[]; default: {idle_seconds: number; absolute_seconds: number}; saved_at: string};
+type Snapshot = {revision: number | null; idle_seconds: LimitValue; absolute_seconds: LimitValue;
+  max_concurrent_sessions?: LimitValue; idle_choices: LimitValue[]; absolute_choices: LimitValue[];
+  concurrent_choices?: LimitValue[]; default: {idle_seconds: number; absolute_seconds: number}; saved_at: string};
 type ConfirmationStep = {heading: string; message: string; confirm: string; danger: boolean};
-type PendingSave = {idle: LimitValue; absolute: LimitValue; steps: ConfirmationStep[]};
+type PendingSave = {idle: LimitValue; absolute: LimitValue; concurrent: LimitValue; steps: ConfirmationStep[]};
 const API = '/company/sign-in-sessions/api/';
 const CONFIRMATIONS: Record<'maxOff' | 'idleOn', ConfirmationStep> = {
   maxOff: {
@@ -58,13 +59,18 @@ export function SignInSessions({csrf}: {csrf: string}) {
   }, [currentStep]);
   if (hidden) return null;
   if (!data) return error ? <p className="security-message error" role="alert">{error}</p> : null;
-  const commit = async (idle: LimitValue, absolute: LimitValue) => {
+  const hasConcurrent = Array.isArray(data.concurrent_choices);
+  const commit = async (idle: LimitValue, absolute: LimitValue, concurrent: LimitValue) => {
     if (busy) return;
     setBusy(true); setError(''); section?.clear();
     try {
+      const payload: Record<string, LimitValue> = {
+        idle_seconds: idle, absolute_seconds: absolute, expected_revision: data.revision,
+      };
+      if (hasConcurrent) payload.max_concurrent_sessions = concurrent;
       const response = await fetch(API, {method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
-        body: JSON.stringify({idle_seconds: idle, absolute_seconds: absolute, expected_revision: data.revision})});
+        body: JSON.stringify(payload)});
       const reply = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(reply.error || 'The change was refused.');
       setData(reply as Snapshot);
@@ -82,19 +88,21 @@ export function SignInSessions({csrf}: {csrf: string}) {
     if (busy) return;
     const form = new FormData(event.currentTarget);
     const rawIdle = form.get('idle'), rawAbsolute = form.get('absolute');
+    const rawConcurrent = hasConcurrent ? form.get('concurrent') : null;
     const nextIdle = rawIdle ? Number(rawIdle) : null;
     const nextAbsolute = rawAbsolute ? Number(rawAbsolute) : null;
+    const nextConcurrent = rawConcurrent ? Number(rawConcurrent) : null;
     const steps: ConfirmationStep[] = [];
     if (data.absolute_seconds !== null && nextAbsolute === null) steps.push(CONFIRMATIONS.maxOff);
     if (data.idle_seconds === null && nextIdle !== null) steps.push(CONFIRMATIONS.idleOn);
-    if (steps.length) setPending({idle: nextIdle, absolute: nextAbsolute, steps});
-    else void commit(nextIdle, nextAbsolute);
+    if (steps.length) setPending({idle: nextIdle, absolute: nextAbsolute, concurrent: nextConcurrent, steps});
+    else void commit(nextIdle, nextAbsolute, nextConcurrent);
   };
   const cancelConfirm = () => { if (!busy) { returnFocus.current = true; setPending(null); } };
   const proceedConfirm = () => {
     if (busy || !pending) return;
     if (pending.steps.length > 1) setPending({...pending, steps: pending.steps.slice(1)});
-    else void commit(pending.idle, pending.absolute);
+    else void commit(pending.idle, pending.absolute, pending.concurrent);
   };
   return <section className="security-card" id="sign-in-sessions">
     <div className="security-card-head"><h2>Sign-in sessions</h2>
@@ -105,6 +113,10 @@ export function SignInSessions({csrf}: {csrf: string}) {
         {data.idle_choices.map(value => <option key={value ?? ''} value={value ?? ''}>{duration(value)}</option>)}</select></label>
       <label>Maximum session length <select name="absolute" defaultValue={data.absolute_seconds ?? ''} key={`absolute-${data.revision}-${data.absolute_seconds ?? ''}`}>
         {data.absolute_choices.map(value => <option key={value ?? ''} value={value ?? ''}>{duration(value)}</option>)}</select></label>
+      {hasConcurrent && <label>Maximum concurrent sessions per member <select name="concurrent" defaultValue={data.max_concurrent_sessions ?? ''} key={`concurrent-${data.revision}-${data.max_concurrent_sessions ?? ''}`}>
+        {data.concurrent_choices!.map(value => <option key={value ?? ''} value={value ?? ''}>
+          {value === null ? 'Unlimited' : `${value} ${value === 1 ? 'session' : 'sessions'}`}</option>)}</select>
+        <span className="muted small">When a member signs in past this limit, their oldest active session is signed out automatically.</span></label>}
       <p className="muted small">{data.revision === null
         ? `Not chosen yet: members are signed out after ${duration(data.default.idle_seconds)} of inactivity, and after ${duration(data.default.absolute_seconds)} at most.`
         : `Saved ${new Date(data.saved_at).toLocaleString()}.`}</p>

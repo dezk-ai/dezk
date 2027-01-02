@@ -190,6 +190,7 @@ def stamp(sender, request, user, **kwargs):
     _marked(request, again=False)
     request.session.set_expiry(timezone.now() + timedelta(seconds=settings.SIGN_IN_ABSOLUTE_SECONDS))
     request.session[START_COMPUTER] = True
+    request._enforce_concurrent_session = True
     # The company's limits come with the sign-in, so later requests read no row.
     # The membership the page selects first, as `views.selected` does with no choice yet.
     from .session_limits import bind
@@ -410,7 +411,9 @@ class SessionLimitMiddleware:
     def __call__(self, request):
         user = getattr(request, 'user', None)
         if user is None or not user.is_authenticated:
-            return self.get_response(request)
+            response = self.get_response(request)
+            self._enforce_concurrent_if_open(request)
+            return response
         now = _now()
         data = request.session
         reason = ended_by(data, now)
@@ -435,8 +438,31 @@ class SessionLimitMiddleware:
         if of_session(data)[1] is None and data.get_expiry_date().timestamp() - now < settings.SESSION_COOKIE_AGE / 2:
             data.set_expiry(session_expiry(now, None, now=now))
         response = self.get_response(request)
-        marks = extension_marks()
+        marks = self._enforce_concurrent_if_open(request)
         return response if marks is None else marks.responding(request, response)
+
+    @staticmethod
+    def _enforce_concurrent_if_open(request):
+        marks = extension_marks()
+        if marks is None and getattr(request, 'user', None) is not None and request.user.is_authenticated:
+            should_enforce = bool(getattr(request, '_enforce_concurrent_session', False))
+            request._enforce_concurrent_session = False
+            pending = bool(request.session.get('_pending_concurrent_limit'))
+            if should_enforce or pending:
+                from .sign_in_step import step_required
+                if step_required(request):
+                    if not pending:
+                        request.session['_pending_concurrent_limit'] = True
+                else:
+                    request.session.pop('_pending_concurrent_limit', None)
+                    if not request.session.session_key or request.session.modified:
+                        request.session.save()
+                    from .session_limits import enforce_concurrent_limit
+                    from .views import selected
+                    member = selected(request)
+                    if member is not None:
+                        enforce_concurrent_limit(member, keep_session_key=request.session.session_key)
+        return marks
 
     def preserved_sign_in_flow(self, request):
         if not self.sign_in_path(request.path):

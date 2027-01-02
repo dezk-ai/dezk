@@ -25,6 +25,16 @@ SEEN_KEY = 'auth_seen'
 # while a login is current it only moves later, and the publisher reads it as a
 # time limit (ADR 0162 amendment, 2026-10-22). A stamp that moves earlier is a change.
 PUBLICATION_KEYS = (SESSION_KEY, HASH_SESSION_KEY, MEMBERSHIP_KEY, 'desktop_epoch', 'auth_at', 'auth_method')
+ROTATED_METADATA_FIELDS = (
+    'sign_in_ip',
+    'last_ip',
+    'sign_in_country',
+    'last_country',
+    'ip_changed_at',
+    'client_label',
+    'auth_method',
+    'created_at',
+)
 
 
 def publication_fields(data):
@@ -93,6 +103,24 @@ class SessionStore(DatabaseSessionStore):
         seen, now_seen = _stamp(old.get(SEEN_KEY)), _stamp(new.get(SEEN_KEY))
         return seen != now_seen and (seen is None or now_seen is None or now_seen < seen)
 
+    def flush(self):
+        self._rotated_metadata = None
+        super().flush()
+
+    def cycle_key(self):
+        self._rotated_metadata = None
+        old_key = self.session_key
+        if old_key:
+            snapshot = (
+                self._index_model().objects.using(self._db_alias())
+                .filter(session_key=old_key)
+                .values(*ROTATED_METADATA_FIELDS)
+                .first()
+            )
+            if snapshot is not None:
+                self._rotated_metadata = snapshot
+        super().cycle_key()
+
     def _index(self):
         model = self._index_model()
         # A session that selected no company is indexed under the membership
@@ -100,11 +128,22 @@ class SessionStore(DatabaseSessionStore):
         from .session_limits import membership_of
         membership = membership_of(self._session) if isinstance(self._session, dict) else None
         if isinstance(membership, str) and membership:
-            model.objects.update_or_create(
-                session_key=self.session_key,
-                defaults={'membership': membership,
-                          'user': str(self._session.get('_auth_user_id') or ''),
-                          'last_seen': _stamp(self._session.get(SEEN_KEY))})
+            defaults = {
+                'membership': membership,
+                'user': str(self._session.get('_auth_user_id') or ''),
+                'last_seen': _stamp(self._session.get(SEEN_KEY)),
+                'expires_at': self.get_expiry_date(),
+            }
+            auth_method = str(self._session.get('auth_method') or '')[:32]
+            if auth_method:
+                defaults['auth_method'] = auth_method
+            rotated = getattr(self, '_rotated_metadata', None)
+            kwargs = {'defaults': defaults}
+            if isinstance(rotated, dict):
+                kwargs['create_defaults'] = {**rotated, **defaults}
+            model.objects.update_or_create(session_key=self.session_key, **kwargs)
+            if isinstance(rotated, dict):
+                self._rotated_metadata = None
         else:
             model.objects.filter(session_key=self.session_key).delete()
 
