@@ -8,8 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("tenancy", "0271_saved_library"),
-        ("tenancy", "0271_speech_setting_dictation_engine"),
+        ("tenancy", "0273_speech_setting_local_dictation_default"),
     ]
 
     operations = [
