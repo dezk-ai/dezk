@@ -2971,6 +2971,25 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         with self.assertRaises(ProviderDenied):
             self.user('schedule_edit', conversation=conversation, schedule=proposed['id'], revision=1,
                       spec={**spec, 'preload_tools': ['connector.mail']}, timezone='UTC')
+        # Template starter routines are created already paused in one transaction.
+        paused_spec = {'name': 'Morning briefing', 'prompt': 'Prepare my morning briefing.',
+                       'calendar': {'weekdays': [0, 1, 2, 3, 4], 'start_local': '08:30',
+                                    'end_local': '08:30', 'timezone': 'UTC'}}
+        created_paused = self.user('schedule_create_paused', conversation=conversation,
+                                   spec=paused_spec, timezone='UTC')
+        self.assertTrue(created_paused['saved'])
+        self.assertIn('paused', created_paused['routine'])
+        self.assertEqual(created_paused['routine']['name'], 'Morning briefing')
+        self.assertNotIn(created_paused['routine']['id'],
+                         [item['id'] for item in content.handle({'action': 'schedule.due'}, 300)])
+        one_time = self.user('schedule_create_paused', conversation=conversation,
+                             spec={'prompt': 'Once', 'due': rfc3339(self.now + 3600)}, timezone='UTC')
+        self.assertEqual((one_time['saved'], one_time['field']), (False, 'every'))
+        with self.assertRaises(ProviderDenied):
+            self.user('schedule_create_paused', conversation=conversation,
+                      spec={**paused_spec, 'preload_tools': ['connector.mail']}, timezone='UTC')
+        with self.assertRaisesRegex(ProviderDenied, 'Content access denied'):
+            self.user('schedule_create_paused', conversation=str(uuid4()), spec=paused_spec, timezone='UTC')
 
     def test_a_routine_name_comes_from_the_proposal_and_the_owner_and_labels_its_turn_and_alert(self):
         """The model suggests a name only in a proposal, the owner

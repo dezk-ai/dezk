@@ -804,6 +804,8 @@ class ScheduleAndMessageMixin:
             result = self.schedule_room(owner, request)
         elif action in ('schedule_preview', 'schedule_edit'):
             result = self._edit_schedule(action, owner, request)
+        elif action == 'schedule_create_paused':
+            result = self._create_paused_schedule(owner, request, content)
         elif action == 'schedule_run_now':
             from ..schedule_store import ScheduleRefused
             room_approved = (self.rooms is None
@@ -872,3 +874,24 @@ class ScheduleAndMessageMixin:
                 self.rooms.relay_named(request['schedule'], result['routine'].get('name'))
             self.changed(owner, request['conversation'])
         return result
+
+    def _create_paused_schedule(self, owner, request, content):
+        """Create a repeating starter routine already paused for an owned non-assistant agent."""
+        cs = _cs()
+        spec, timezone = request['spec'], request['timezone']
+        if type(spec) is not dict or not set(spec) <= {'prompt', 'due', 'every', 'until', 'calendar', 'name'}:
+            raise cs.ProviderDenied('Invalid schedule proposal.')
+        bot = self.turn_bot_version(owner, request['conversation'])
+        if not bot or bot.get('shared') or bot.get('kind') or not bot.get('bot'):
+            raise cs.ProviderDenied('Only your own agent can receive starter routines.')
+        try:
+            routine = self.schedules.propose(
+                owner, request['conversation'], session_digest=content['digest'],
+                permission_revision=content['payload']['permission_revision'],
+                run=str(uuid.uuid4()), spec=spec, now=self.wall(),
+                bot=bot['bot'], timezone=timezone, paused=True)
+        except cs.ScheduleRefused as exc:
+            return {'saved': False, 'refused': exc.member or cs.SCHEDULE_EDIT_REFUSALS.get(
+                exc.field, 'Check the routine settings.'), 'field': exc.field}
+        self.changed(owner, request['conversation'])
+        return {'saved': True, 'routine': routine}
