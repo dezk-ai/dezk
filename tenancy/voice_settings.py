@@ -131,8 +131,9 @@ def _row(organization_id):
 
 
 def local_dictation_enabled(row):
-    """Whether this company enables on-device browser dictation (TinyASR, no host audio upload)."""
-    return bool(row is not None and row.dictation and row.dictation_engine == DICTATION_ENGINES.LOCAL)
+    """Whether this company enables on-device browser dictation (TinyASR, no host audio upload).
+    A company with no SpeechSetting row defaults to on-device TinyASR."""
+    return True if row is None else bool(row.dictation and row.dictation_engine == DICTATION_ENGINES.LOCAL)
 
 
 def dictation_endpoint(organization_id, row=None):
@@ -217,8 +218,8 @@ def snapshot(member):
     payload = {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
                'browser_voice_choices': [{'value': value, 'label': label, 'help': BROWSER_VOICE_HELP[value]}
                                          for value, label in BROWSER_VOICES.choices],
-               'dictation': bool(row and row.dictation),
-               'dictation_engine': row.dictation_engine if row else DICTATION_ENGINES.PROVIDER,
+               'dictation': True if row is None else bool(row.dictation),
+               'dictation_engine': DICTATION_ENGINES.LOCAL if row is None else row.dictation_engine,
                'key': str(row.key_id) if row and row.key_id else '',
                'base_url': row.base_url if row else '', 'model': row.model if row else '',
                'working': local_dictation_enabled(row) or (dictation_ep is not None),

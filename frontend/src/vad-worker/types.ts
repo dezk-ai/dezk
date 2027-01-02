@@ -12,13 +12,6 @@ export const WAKE_FALLBACK_RMS = 0.025;
 export const CAPTURE_SPEECH_PROB = 0.45;
 export const CAPTURE_FALLBACK_RMS = 0.03;
 
-export const MOONSHINE_LAYERS = 6;
-export const MOONSHINE_HEADS = 8;
-export const MOONSHINE_HEAD_DIM = 36;
-export const MOONSHINE_BOS = 1;
-export const MOONSHINE_EOS = 2;
-export const MOONSHINE_MAX_TOKENS = 12;
-export const MOONSHINE_PREVIEW_MAX_TOKENS = 32;
 export const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
 
 export const MAX_PENDING_FRAMES = 96; // cap queued standby frames (~3 s) so slow model init or busy CPU never builds unbounded lag

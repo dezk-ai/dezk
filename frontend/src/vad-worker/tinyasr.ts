@@ -75,6 +75,7 @@ export async function initTinyAsr(
   fileHashes: Record<string, string> | undefined,
   loader: AssetLoader,
   signal?: AbortSignal,
+  resetProgress = true,
 ): Promise<void> {
   if (isTinyAsrReady(state)) return;
   if (state.initPromise) return state.initPromise;
@@ -123,8 +124,21 @@ export async function initTinyAsr(
     await run;
   } finally {
     if (!isTinyAsrReady(state)) state.initPromise = null;
-    loader.resetProgress();
+    if (resetProgress) loader.resetProgress();
   }
+}
+
+/** Merge queued 16 kHz mono PCM frame chunks into one contiguous buffer. */
+export function concatFrames(frames: Float32Array[]): Float32Array {
+  let total = 0;
+  for (const frame of frames) total += frame.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const frame of frames) {
+    out.set(frame, offset);
+    offset += frame.length;
+  }
+  return out;
 }
 
 type TinyAsrWord = {text?: string; join?: boolean};

@@ -31,13 +31,13 @@ export type WorkerHandle = {
   worker: Worker;
   /** true: neural VAD ready; false: RMS fallback ready; null: the worker failed and cannot be used. */
   ready: Promise<boolean | null>;
-  /** true once local wake-word models (openWakeWord and/or Moonshine Tiny) have finished loading. */
+  /** true once local wake-word models (openWakeWord and/or TinyASR) have finished loading. */
   wakeReady: boolean;
   /** true once openWakeWord backbone (melspectrogram + embedding_model) is loaded in the worker. */
   owwReady: boolean;
   /** true once built-in hey_dezk.onnx classifier is loaded in the worker. */
   heyDezkReady: boolean;
-  /** true once Moonshine Tiny ASR is loaded in the worker. */
+  /** true once TinyASR is loaded in the worker. */
   asrReady: boolean;
   onMessage: ((msg: WorkerOut) => void) | null;
   onProgress: ((loaded: number, total: number) => void) | null;
@@ -177,7 +177,7 @@ export function attachAudioResume(audioCtx: AudioContext, onStateChange?: (suspe
   return detach;
 }
 
-/* Lazy-load local Moonshine Tiny inside the shared worker so plain /voice mode gets live preview
+/* Lazy-load local TinyASR inside the shared worker so plain /voice mode gets live preview
  * and semantic endpointing even when always-on wake-word standby was never turned on. */
 export function ensureWakeModelLoaded(): Promise<boolean> {
   const handle = ensureVadWorker();

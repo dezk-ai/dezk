@@ -1,4 +1,4 @@
-/* Dedicated Web Worker running local Silero VAD v5, openWakeWord, and Moonshine Tiny INT8
+/* Dedicated Web Worker running local Silero VAD v5, openWakeWord, and TinyASR English v11
  * over a 640 ms PCM pre-roll ring buffer and 16 kHz mono 16-bit WAV encoder (ADR 0305 / ADR 0312).
  *
  * Single-threaded WASM (numThreads = 1) avoids SharedArrayBuffer / COOP / COEP requirements.
@@ -9,13 +9,12 @@ import {
   enqueuePendingFrame, recordStandbyFrame, resetBuffersForSession, resetWakeBurst, sliceRetryWakeFrames,
   snapshotWakeBurstForCheck, startCaptureFromBuffers, stopCaptureToFrames,
 } from './vad-worker/buffers';
-import {createMoonshineState, decodeFramesWithMoonshine, initMoonshineModels, isMoonshineReady} from './vad-worker/moonshine';
 import {configureOww, createOwwState, initOwwModels, resetOwwState, runEnrollExtract as extractOwwTemplate, runOwwStep} from './vad-worker/oww';
 import {createSileroState, initSilero, resetSilero, scoreSileroFrame} from './vad-worker/silero';
-import {createTinyAsrState, initTinyAsr, transcribePcmWithTinyAsr} from './vad-worker/tinyasr';
+import {concatFrames, createTinyAsrState, initTinyAsr, isTinyAsrReady, transcribePcmWithTinyAsr} from './vad-worker/tinyasr';
 import {
   CAPTURE_FALLBACK_RMS, CAPTURE_SPEECH_PROB, FRAME_DRAIN_SLICE, type IncomingMessage, MAX_PENDING_FRAMES,
-  MOONSHINE_MAX_TOKENS, MOONSHINE_PREVIEW_MAX_TOKENS, PREVIEW_MAX_FRAMES, type StoredFrame,
+  PREVIEW_MAX_FRAMES, type StoredFrame,
   WAKE_FALLBACK_RMS, WAKE_SPEECH_PROB, configureOrtWasm, ensureOrtWasm, hasCachedOrtWasm,
 } from './vad-worker/types';
 import {computeRms, encodeWav} from './vad-worker/wav';
@@ -23,7 +22,6 @@ import {matchWakePhrase} from './wake-match';
 
 const silero = createSileroState();
 const oww = createOwwState();
-const moonshine = createMoonshineState();
 const tinyasr = createTinyAsrState();
 const buffers = createBufferState();
 const assetLoader = createAssetLoader((loaded, total) => {
@@ -42,7 +40,7 @@ function preloadFilesForInit(preload?: {needOww?: boolean; needHeyDezk?: boolean
     if (preload.needHeyDezk !== false) files.push('hey_dezk.onnx');
   }
   if (preload?.needAsr) {
-    files.push('moonshine-tiny-encoder-int8.onnx', 'moonshine-tiny-decoder-int8.onnx', 'moonshine-vocab.json');
+    files.push('tinyasr-relaxed.wasm', 'tinyasr-en.tzf.gz');
   }
   return files;
 }
@@ -58,7 +56,7 @@ async function initWakeModels(
   const wantOww = optsIn.needOww !== false;
   const wantHeyDezk = wantOww && optsIn.needHeyDezk !== false;
   const wantAsr = optsIn.needAsr !== false;
-  const hasAsr = isMoonshineReady(moonshine);
+  const hasAsr = isTinyAsrReady(tinyasr);
   const hasOww = Boolean(oww.mel && oww.emb);
   const hasHeyDezk = Boolean(hasOww && oww.heyDezk);
   if ((!wantOww || hasOww) && (!wantHeyDezk || hasHeyDezk) && (!wantAsr || hasAsr)) {
@@ -69,35 +67,41 @@ async function initWakeModels(
   const controller = new AbortController();
   try {
     const {url} = configureOrtWasm(baseUrl, fileHashes);
-    const missingNames: string[] = hasCachedOrtWasm() ? [] : ['ort-wasm-simd-threaded.wasm'];
+    const missingNames: string[] = [];
     if (wantOww && (!hasOww || (wantHeyDezk && !hasHeyDezk))) {
+      if (!hasCachedOrtWasm()) missingNames.push('ort-wasm-simd-threaded.wasm');
       if (!hasOww) missingNames.push('melspectrogram.onnx', 'embedding_model.onnx');
       if (wantHeyDezk && !hasHeyDezk) missingNames.push('hey_dezk.onnx');
     }
     if (wantAsr && !hasAsr) {
-      missingNames.push('moonshine-tiny-encoder-int8.onnx', 'moonshine-tiny-decoder-int8.onnx', 'moonshine-vocab.json');
+      missingNames.push('tinyasr-relaxed.wasm', 'tinyasr-en.tzf.gz');
     }
     if (missingNames.length) assetLoader.preload(url, missingNames);
-    const wasmReady = ensureOrtWasm(
-      url('ort-wasm-simd-threaded.wasm'),
-      controller.signal,
-      () => assetLoader.take(url, 'ort-wasm-simd-threaded.wasm', controller.signal),
-    );
-    wasmReady.catch(() => {});
+    const owwTask = wantOww
+      ? (() => {
+        const wasmReady = ensureOrtWasm(
+          url('ort-wasm-simd-threaded.wasm'),
+          controller.signal,
+          () => assetLoader.take(url, 'ort-wasm-simd-threaded.wasm', controller.signal),
+        );
+        wasmReady.catch(() => {});
+        return initOwwModels(oww, url, controller.signal, wantHeyDezk, wasmReady, assetLoader);
+      })()
+      : Promise.resolve();
     await Promise.all([
-      wantOww ? initOwwModels(oww, url, controller.signal, wantHeyDezk, wasmReady, assetLoader) : Promise.resolve(),
-      wantAsr ? initMoonshineModels(moonshine, url, controller.signal, wasmReady, assetLoader) : Promise.resolve(),
+      owwTask,
+      wantAsr ? initTinyAsr(tinyasr, baseUrl, fileHashes, assetLoader, controller.signal, false) : Promise.resolve(),
     ]);
     const owwReady = Boolean(oww.mel && oww.emb);
     const heyDezkReady = Boolean(owwReady && oww.heyDezk);
-    const asrReady = isMoonshineReady(moonshine);
+    const asrReady = isTinyAsrReady(tinyasr);
     const ok = (wantOww && owwReady) || (wantAsr && asrReady);
     if (ok && activate) buffers.wakeStandby = true;
     self.postMessage({type: 'wake-ready', ...sessionTag, ok, owwReady, heyDezkReady, asrReady});
   } catch {
     const owwReady = Boolean(oww.mel && oww.emb);
     const heyDezkReady = Boolean(owwReady && oww.heyDezk);
-    const asrReady = isMoonshineReady(moonshine);
+    const asrReady = isTinyAsrReady(tinyasr);
     self.postMessage({type: 'wake-ready', ...sessionTag, ok: false, owwReady, heyDezkReady, asrReady});
   } finally {
     assetLoader.resetProgress();
@@ -181,27 +185,21 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: '', aborted: true});
     return;
   }
-  const snapshot = isMoonshineReady(moonshine) ? snapshotWakeBurstForCheck(buffers) : null;
+  const snapshot = isTinyAsrReady(tinyasr) ? snapshotWakeBurstForCheck(buffers) : null;
   if (!snapshot) {
     clearWakeHandoff(buffers, true);
     self.postMessage({type: 'wake-result', sessionId: reqSessionId, requestId, text: ''});
     return;
   }
   let error = '';
-  const shouldAbort = () => reqSessionId !== silero.sessionId || checkEpoch !== buffers.captureEpoch;
-  const onYield = async () => { if (!shouldAbort()) await drainPendingFrames(checkEpoch, FRAME_DRAIN_SLICE); };
-  // Stop decoding as soon as the wake phrase plus at least one remainder word is confirmed,
-  // avoiding wasted decoder steps on single-breath commands without cutting off dropped-H checks.
-  const shouldStop = phrase
-    ? (partial: string) => { const m = matchWakePhrase(partial, phrase); return m.matched && m.remainder.length >= 3; }
-    : undefined;
   let text = '';
   try {
-    text = await decodeFramesWithMoonshine(moonshine, snapshot.frames, MOONSHINE_MAX_TOKENS, shouldAbort, onYield, r => { error = r; }, shouldStop);
+    text = transcribePcmWithTinyAsr(tinyasr, concatFrames(snapshot.frames), 'en-US');
   } catch (err) {
-    clearWakeHandoff(buffers, true);
-    throw err;
+    error = err instanceof Error ? err.message : String(err);
   }
+  if (reqSessionId !== silero.sessionId) { clearWakeHandoff(buffers); return; }
+  await drainPendingFrames(checkEpoch, FRAME_DRAIN_SLICE);
   if (reqSessionId !== silero.sessionId) { clearWakeHandoff(buffers); return; }
   if (checkEpoch !== buffers.captureEpoch) {
     clearWakeHandoff(buffers, true);
@@ -221,11 +219,11 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
 }
 
 async function runCapturePreview(reqSessionId: number, requestId: number, reqEpoch: number, forPause: boolean): Promise<void> {
-  if (reqSessionId !== silero.sessionId || reqEpoch !== buffers.captureEpoch || !buffers.capturing || !isMoonshineReady(moonshine) || !buffers.captured.length) {
+  if (reqSessionId !== silero.sessionId || reqEpoch !== buffers.captureEpoch || !buffers.capturing || !isTinyAsrReady(tinyasr) || !buffers.captured.length) {
     self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: ''});
     return;
   }
-  // Drain any queued VAD frames for this epoch before, between, and after Moonshine steps so prob messages never
+  // Drain any queued VAD frames for this epoch before and after TinyASR decoding so prob messages never
   // stall behind preview decoding and resumed speech immediately invalidates a pause endpoint check.
   let speechResumed = await drainPendingFrames(reqEpoch);
   if (reqSessionId !== silero.sessionId || reqEpoch !== buffers.captureEpoch || !buffers.capturing) {
@@ -237,12 +235,12 @@ async function runCapturePreview(reqSessionId: number, requestId: number, reqEpo
     return;
   }
   const tail = buffers.captured.length > PREVIEW_MAX_FRAMES ? buffers.captured.slice(-PREVIEW_MAX_FRAMES) : buffers.captured.slice();
-  const shouldAbort = () => reqEpoch !== buffers.captureEpoch || reqSessionId !== silero.sessionId || (forPause && speechResumed);
-  const onYield = async () => {
-    if (reqEpoch !== buffers.captureEpoch || reqSessionId !== silero.sessionId) return;
-    if (await drainPendingFrames(reqEpoch)) speechResumed = true;
-  };
-  const text = await decodeFramesWithMoonshine(moonshine, tail, MOONSHINE_PREVIEW_MAX_TOKENS, shouldAbort, onYield);
+  let text = '';
+  try {
+    text = transcribePcmWithTinyAsr(tinyasr, concatFrames(tail), 'en-US');
+  } catch {
+    text = '';
+  }
   if (reqEpoch === buffers.captureEpoch && reqSessionId === silero.sessionId && await drainPendingFrames(reqEpoch)) speechResumed = true;
   const stale = reqEpoch !== buffers.captureEpoch || reqSessionId !== silero.sessionId || (forPause && speechResumed);
   self.postMessage({type: 'capture-preview-result', sessionId: reqSessionId, requestId, text: stale ? '' : text, resumed: speechResumed});

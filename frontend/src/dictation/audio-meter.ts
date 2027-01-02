@@ -1,4 +1,4 @@
-/* 16 kHz capture worklet fan-out and voice-mode RMS level meter with local Moonshine live preview. */
+/* 16 kHz capture worklet fan-out and voice-mode RMS level meter with local TinyASR live preview. */
 import {holdReading, noSpeechSeconds, pauseSeconds} from '../read-aloud';
 import {EARLY_PAUSE_MS, PREVIEW_INTERVAL_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {streamingDictationEnabled} from '../speech-stream';
@@ -119,7 +119,7 @@ export function attachVoiceMeter(
   openLiveStream: () => void,
 ) {
   // The recording ends after a pause that follows speech, or after the wait for speech.
-  // Local Moonshine runs live preview every 500 ms while speaking continuously (even alongside
+  // Local TinyASR runs live preview every 500 ms while speaking continuously (even alongside
   // Realtime streaming, until server deltas arrive) so words always appear right away.
   const samples = new Float32Array(analyser.fftSize);
   const readRms = () => {

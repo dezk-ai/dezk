@@ -48,15 +48,15 @@ function openManagedSetupTab(manageTab: string) {
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState<{text: string; row: string; error?: boolean}>({text: '', row: ''});
   const initialSaved = initial.keys.find(item => item.id === initial.key);
-  const initialProviderId = initial.dictation_engine === 'local'
+  const initialProviderId = initial.dictation_engine === 'local' || (!initial.key && !initial.base_url)
     ? LOCAL_DICTATION_PROVIDER.id
-    : (initial.key || initial.base_url
-      ? voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls)
-      : VOICE_PROVIDERS[0].id);
+    : voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls);
   const initialProvider = VOICE_PROVIDERS.find(item => item.id === initialProviderId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
   const initialProviderEndpoint = voiceProviderUrl(initialProvider, initial.provider_urls);
   const initialDefaultModel = initial.model || initialProvider.models[0]?.id || initial.suggested_models[initialProvider.keyProvider] || '';
-  const [providerId, setProviderId] = useState(initialProvider.id);
+  const [providerId, setProviderId] = useState(
+    initialProviderId === LOCAL_DICTATION_PROVIDER.id ? LOCAL_DICTATION_PROVIDER.id : initialProvider.id,
+  );
   const [key, setKey] = useState(initial.key);
   const [baseUrl, setBaseUrl] = useState(initialProviderEndpoint ? '' : initial.base_url);
   const [model, setModel] = useState(initialDefaultModel);
@@ -94,7 +94,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
     setKey(managedKey?.id || '');
     setBaseUrl('');
     let nextModel = model;
-    if (!model.trim() || model === filled.current || provider.models.some(item => item.id === model)) {
+    if (isLocal || !model.trim() || model === filled.current || provider.models.some(item => item.id === model)) {
       nextModel = next.models[0]?.id || data.suggested_models[next.keyProvider] || '';
       filled.current = nextModel;
       setModel(nextModel);
@@ -179,8 +179,8 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       <fieldset className="voice-settings-form" disabled={busy}>
         <label htmlFor="voice-provider">Speech provider</label>
         <select id="voice-provider" value={isLocal ? LOCAL_DICTATION_PROVIDER.id : provider.id} onChange={event => chooseProvider(event.target.value)}>
-          {VOICE_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
           <option value={LOCAL_DICTATION_PROVIDER.id}>{LOCAL_DICTATION_PROVIDER.label}</option>
+          {VOICE_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
         <p className="muted small">{isLocal ? LOCAL_DICTATION_PROVIDER.help : provider.help}</p>
         {!isLocal && <>

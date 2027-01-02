@@ -150,7 +150,7 @@ function handleWakeResult(ctx: WakeMonitorContext, msg: Extract<WorkerOut, {type
     state.capturing = true;
     state.finishing = false;
     // If the member already paused right after the wake phrase with no remainder, capture only post-wake speech
-    // (including any words already spoken after checkedEndSeq while Moonshine was decoding).
+    // (including any words already spoken after checkedEndSeq while local ASR was decoding).
     const hasRemainder = match.remainder.length > 0;
     state.singleBreath = !state.checkWasPause || hasRemainder;
     state.stripMode = state.singleBreath ? 'any' : 'none';

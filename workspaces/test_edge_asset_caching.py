@@ -163,9 +163,7 @@ class EdgeAssetCachingTests(IsolatedAsyncioTestCase):
             ['camera=()', 'same-origin', 'same-origin', '"cache", "storage"'])
         # ADR 0305 & ADR 0312: named VAD and wake-word assets over 2 MiB pass the edge within their exact allowlist bounds; other paths stay 502.
         self.assertEqual(VAD_ASSET_RESPONSE_LIMITS, {name: limit for name, (_, limit, _) in VAD_ASSETS.items()})
-        self.assertIn('tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx', VAD_ASSET_RESPONSE_LIMITS)
-        self.assertIn('tenancy/chat-assets/vad/moonshine-tiny-decoder-int8.onnx', VAD_ASSET_RESPONSE_LIMITS)
-        self.assertIn('tenancy/chat-assets/vad/moonshine-vocab.json', VAD_ASSET_RESPONSE_LIMITS)
+        self.assertNotIn('tenancy/chat-assets/vad/moonshine-tiny-encoder-int8.onnx', VAD_ASSET_RESPONSE_LIMITS)
         self.assertIn('tenancy/chat-assets/vad/melspectrogram.onnx', VAD_ASSET_RESPONSE_LIMITS)
         self.assertIn('tenancy/chat-assets/vad/embedding_model.onnx', VAD_ASSET_RESPONSE_LIMITS)
         self.assertIn('tenancy/chat-assets/vad/hey_dezk.onnx', VAD_ASSET_RESPONSE_LIMITS)

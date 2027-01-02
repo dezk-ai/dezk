@@ -615,13 +615,16 @@ class SpeechSetting(models.Model):
     voices only, or none. An online voice sends the reply text to the browser vendor (ADR 0305 section 4a).
     The setting is an application guard, not a boundary: a member can still use another reader on the page text.
 
-    Dictation (section 2) is off by default. When it is on, the host sends each clip to `base_url` with the current
-    version of the named key `key` and asks for `model`. The key is a company model key of the `openai-api` kind
-    (the OpenAI API) or of the `openai` kind (an OpenAI-compatible server); this row never holds key bytes.
+    Dictation (section 2) defaults to on-device browser dictation (TinyASR, English) with no key and no host audio
+    upload. When an administrator selects a speech provider (`dictation_engine = "provider"`), the host sends each
+    clip to `base_url` with the current version of the named key `key` and asks for `model`. The key is a company
+    model key of the `openai-api` kind (the OpenAI API) or of the `openai` kind (an OpenAI-compatible server); this
+    row never holds key bytes.
 
-    The provider voice (slice 2) is off by default. When it is on, "Listen" and "Auto-read replies" play audio that
-    the host makes from each reply with `voice_base_url`, the current version of `voice_key`, `voice_model` and
-    `voice_name`, in place of a browser voice. Its key follows the rules of the dictation key.
+    The provider voice (slice 2) is off by default; browser voices are the default. When provider voice is on,
+    "Listen" and "Auto-read replies" play audio that the host makes from each reply with `voice_base_url`, the
+    current version of `voice_key`, `voice_model` and `voice_name`, in place of a browser voice. Its key follows
+    the rules of the dictation key.
     """
 
     class BrowserVoices(models.TextChoices):
@@ -637,9 +640,9 @@ class SpeechSetting(models.Model):
                                         related_name="speech_setting")
     browser_voices = models.CharField(max_length=16, choices=BrowserVoices,
                                       default=BrowserVoices.LOCAL_AND_ONLINE)
-    dictation = models.BooleanField(default=False, db_default=False)
+    dictation = models.BooleanField(default=True, db_default=True)
     dictation_engine = models.CharField(max_length=16, choices=DictationEngine,
-                                        default=DictationEngine.PROVIDER, db_default=DictationEngine.PROVIDER)
+                                        default=DictationEngine.LOCAL, db_default=DictationEngine.LOCAL)
     key = models.ForeignKey("ModelKey", null=True, blank=True, on_delete=models.PROTECT, related_name="speech_settings")
     base_url = models.CharField(max_length=256, blank=True, default="", db_default="")
     model = models.CharField(max_length=128, blank=True, default="", db_default="")

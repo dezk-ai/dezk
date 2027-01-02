@@ -102,7 +102,7 @@ export function resetBuffersForSession(buf: CaptureBufferState): void {
 /** Push a standby frame onto the pre-roll ring buffer and active wake burst buffer. */
 export function recordStandbyFrame(buf: CaptureBufferState, stored: StoredFrame): void {
   if (buf.wakeStandby) {
-    // Seed wakeFrames from preRoll at VAD speech onset so Moonshine decodes a tight speech burst
+    // Seed wakeFrames from preRoll at VAD speech onset so local ASR decodes a tight speech burst
     // (~512 ms leading pre-roll) instead of multi-second leading silence that suppresses short wake phrases.
     if (!buf.wakeSpeechActive) {
       if (stored.isSpeech) {
@@ -192,7 +192,7 @@ export function cancelCaptureBuffers(buf: CaptureBufferState): void {
 
 /** Preserve retry speech spoken after upToSeq during an overlapping wake check; returns true when preserved. */
 export function sliceRetryWakeFrames(buf: CaptureBufferState, upToSeq: number): boolean {
-  // Preserve any retry speech spoken while Moonshine was decoding the previous burst,
+  // Preserve any retry speech spoken while local ASR was decoding the previous burst,
   // plus leading non-speech frames before it so soft /h/ onsets stay intact.
   const firstAfter = buf.wakeFrames.findIndex(f => f.seq > upToSeq);
   if (firstAfter >= 0) {
@@ -238,7 +238,7 @@ export function consumeEnrollFrames(buf: CaptureBufferState): {
   return {clipFrames, speechFrameCount, speechSamples};
 }
 
-/** Snapshot the active wake burst for Moonshine wake-phrase verification, or null if empty. */
+/** Snapshot the active wake burst for local ASR wake-phrase verification, or null if empty. */
 export function snapshotWakeBurstForCheck(buf: CaptureBufferState): {
   frames: Float32Array[];
   startSeq: number;

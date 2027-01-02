@@ -886,7 +886,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await expect(page.locator('#voice-wake-off')).toBeVisible();
   expect(await page.evaluate(() => (window as any).initMeta.at(-1)?.preload)).toEqual({needOww: true, needHeyDezk: true, needAsr: false});
   expect(await page.evaluate(() => (window as any).wakeInitCalls.at(-1))).toEqual({needOww: true, needHeyDezk: true, needAsr: false});
-  // Falling back from OWW failure to Moonshine extends the deadline past 125 s.
+  // Falling back from OWW failure to TinyASR extends the deadline past 125 s.
   await input.fill('/voice wake off'); await input.press('Enter');
   await page.evaluate(() => { const w = window as any; w.vadMessages = []; w.wakeFailOnce = true; w.deferWakeInit = true; });
   await input.fill('/voice wake on'); await input.press('Enter');
@@ -900,7 +900,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await expect(status).toContainText('Listening for "Hey Dezk"');
   expect(await page.evaluate(() => {
     const w = window as any;
-    const files = ['silero_vad_v5.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'moonshine-tiny-decoder-int8.onnx'];
+    const files = ['silero_vad_v5.onnx', 'ort-wasm-simd-threaded.wasm', 'ort-wasm-simd-threaded.mjs', 'tinyasr-en.tzf.gz'];
     return [w.initMeta.at(-1), w.wakeInitMeta.at(-1)].every(m =>
       typeof m?.baseUrl === 'string' && new URL(m.baseUrl).pathname === '/static/tenancy/chat-assets/vad/'
       && files.every(name => /^[0-9a-f]{16}$/.test(m?.fileHashes?.[name] || '')));
@@ -1059,7 +1059,7 @@ test('Tier-1 wake standby handles progress, fallback, non-wake phrases, custom p
   await emitVadUtterance(page, {pauseMs: 650});
   await expect(input).toHaveValue('Can you check my calendar and email today?');
   expect(posts).toHaveLength(postsBeforePreview + 1);
-  // Speech error offers Try again; plain /voice mode lazy-loads Moonshine live preview while speaking.
+  // Speech error offers Try again; plain /voice mode lazy-loads TinyASR live preview while speaking.
   answers.push({status: 503, body: {error: 'The speech service had a problem. Try again, or type your message.'}});
   await page.evaluate(() => { (window as any).wakeNextText = 'Hey, desk, check my inbox'; (window as any).previewNextText = ''; });
   await emitVadUtterance(page);
@@ -1242,7 +1242,7 @@ test('Tier-2 openWakeWord, frame replay, custom enrollment, and lifecycle teardo
   await input.fill('/voice status'); await input.press('Enter');
   await expect(cmdNotice).toContainText('neural');
   await input.fill('');
-  // When neural openWakeWord is active, speech bursts do NOT run Moonshine wake-check, and wake-spot triggers fresh capture.
+  // When neural openWakeWord is active, speech bursts do NOT run TinyASR wake-check, and wake-spot triggers fresh capture.
   await page.evaluate(() => {
     const w = window as any;
     w.vadMessages = []; w.streamSentBinary = 0; w.streamCommitSegments = ['write hey desk', 'on the sign'];
