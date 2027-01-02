@@ -4221,10 +4221,10 @@ h1, h2, h3, h4 { text-wrap: balance; }
 
 /* 1. Tactile scale-on-press (0.97) — never transition: all.
    A button rule with its own `transition` replaces this one, so it must name `transform` too. */
-button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose):active {
+button:not(:disabled, .rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose, .shared-card-open):active {
   transform: scale(0.97);
 }
-:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose)) {
+:where(button:not(.rail-strip-button, .rail-link, .bot-item, .tab, .model-select-option, .voice-select-choose, .shared-card-open)) {
   transition-property: transform;
   transition-duration: var(--t-dur-quick);
   transition-timing-function: var(--t-ease-smooth-out);
