@@ -369,17 +369,25 @@ class ScheduleStore:
 
     @stored()
     def propose(self, owner, conversation, *, session_digest, permission_revision, run, spec, now=None, bot=None,
-                timezone=None):
+                timezone=None, paused=False):
         """Record one schedule after checking every bound; returns its public view."""
         now = time.time() if now is None else now
         zone_id = zone_name(timezone)
         owner = self._owner(owner)
         _uuid(conversation, 'conversation')
         _uuid(run, 'proposer')
+        if type(paused) is not bool:
+            raise ProviderDenied('Invalid schedule pause.')
         checked = checked_spec(spec, now, zone_id)
         prompt, due, every, until, rule, zone_id, preload_tools = (
             checked['prompt'], checked['due'], checked['every'], checked['until'], checked['rule'],
             checked['zone_id'], checked['preload_tools'])
+        if paused:
+            if every is None and rule is None:
+                raise ScheduleRefused('A paused routine must repeat.', 'every',
+                                      'A paused routine must repeat.')
+            if preload_tools:
+                raise ProviderDenied('Invalid schedule proposal.')
         with self.records.transaction():
             counts = self.records.execute(ScheduleOperation.PROPOSE_SELECT,
                 (conversation, owner['tenant'], owner['subject'])).fetchone()
@@ -394,6 +402,8 @@ class ScheduleStore:
                  _uuid(bot, 'bot') if bot is not None else None, zone_id,
                  json.dumps(rule, sort_keys=True) if rule is not None else None,
                  json.dumps(preload_tools, separators=(',', ':')), checked['name']))
+            if paused:
+                self.records.execute(ScheduleOperation.PAUSE_UPDATE, (now, identifier))
         result = self.view(self.records.execute(ScheduleOperation.PROPOSE_SELECT_2, (identifier,)).fetchone())
         if rule is not None:
             result['when'] = calendar_words(rule, due)

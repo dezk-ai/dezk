@@ -74,8 +74,16 @@ class TenantSkillCatalogTests(SkillCatalogFixture):
         text = (reverse('skills-text-json'), {'scope': 'company', 'name': 'team-guide'})
         self.client.force_login(self.inside_user)
         self.assertEqual(self.client.get(*text).json()['text'], '# Team guide')
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(candidate.revision)}).json()['text'], '# Team guide')
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide', 'revision': '999'}).status_code, 404)
         self.client.force_login(self.outside_user)
         self.assertEqual(self.client.get(*text).status_code, 404)
+        self.assertEqual(self.client.get(reverse('skills-text-json'),
+                                         {'scope': 'company', 'name': 'team-guide',
+                                          'revision': str(candidate.revision)}).status_code, 404)
 
     @override_settings(SKILL_HUB={'python': '/usr/bin/python3', 'source': '/tmp/synthetic-skills',
                                   'home': '/tmp/synthetic-skills-home'})

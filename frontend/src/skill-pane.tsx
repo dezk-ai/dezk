@@ -27,9 +27,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', clearSkillTextCache);
 }
 
-/** The text of a Platform or Company skill of this install. */
-export async function readCatalogSkillText(scope: string, name: string) {
-  const key = `${scope}:${name}`;
+/** The text of a Platform or Company skill of this install, optionally at a specific revision. */
+export async function readCatalogSkillText(scope: string, name: string, revision?: number) {
+  const key = revision === undefined ? `${scope}:${name}` : `${scope}:${name}@${revision}`;
   const cached = skillTextCache.get(key);
   const now = Date.now();
   if (cached && now - cached.at >= 0 && now - cached.at < SKILL_TEXT_TTL_MS) {
@@ -38,7 +38,7 @@ export async function readCatalogSkillText(scope: string, name: string) {
     return cached.text;
   }
   const gen = skillTextCacheGen;
-  const query = new URLSearchParams({scope, name});
+  const query = new URLSearchParams({scope, name, ...(revision === undefined ? {} : {revision: String(revision)})});
   const response = await fetch('/skills/text.json?' + query, {credentials: 'same-origin'});
   const value = response.ok ? await response.json().catch(() => null) : null;
   if (typeof value?.text !== 'string') throw new Error('Skill text is unavailable.');

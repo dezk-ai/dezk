@@ -223,22 +223,44 @@ def catalog_json(request):
 @login_required
 @require_http_methods(['GET'])
 def skill_text(request):
-    """ADR 0269: the text of the newest revision that this member can see. It is content, and it grants nothing."""
+    """ADR 0269: the text of the newest revision (or a pinned historical revision) that this member can see. It is content, and it grants nothing."""
     member = selected(request)
     if member is None:
         raise Http404
     scope, name = request.GET.get('scope', ''), _bounded_query(request.GET.get('name', ''))
+    raw_revision = request.GET.get('revision', '')
+    revision = None
+    if raw_revision != '':
+        if len(raw_revision) > 9 or not raw_revision.isascii() or not raw_revision.isdigit() or int(raw_revision) < 1:
+            raise Http404
+        revision = int(raw_revision)
     if scope == 'platform':
-        rows = PlatformSkill.objects.filter(name=name, state__in=(
-            PlatformSkill.State.PUBLISHED, *read_only_states())).exclude(name__in=ASSISTANT_ONLY_SKILLS)
+        if revision is not None:
+            row = PlatformSkill.objects.filter(
+                name=name, revision=revision,
+                state__in=(PlatformSkill.State.PUBLISHED, *read_only_states(), PlatformSkill.State.RETIRED),
+            ).exclude(name__in=ASSISTANT_ONLY_SKILLS).first()
+        else:
+            rows = PlatformSkill.objects.filter(name=name, state__in=(
+                PlatformSkill.State.PUBLISHED, *read_only_states())).exclude(name__in=ASSISTANT_ONLY_SKILLS)
+            row = max(rows, key=lambda item: item.revision, default=None)
     elif scope == 'company':
-        rows = [row for row in published_for_subject(member, files=False) if row.name == name]
+        visible = [item for item in published_for_subject(member, files=False) if item.name == name]
+        if revision is not None:
+            if not visible:
+                raise Http404
+            row = TenantSkillRevision.objects.filter(
+                organization_id=member.organization_id, name=name, revision=revision,
+                state__in=(TenantSkillRevision.State.PUBLISHED, *read_only_states(),
+                           TenantSkillRevision.State.RETIRED),
+            ).first()
+        else:
+            row = max(visible, key=lambda item: item.revision, default=None)
     else:
         raise Http404
-    row = max(rows, key=lambda item: item.revision, default=None)
     if row is None:
         raise Http404
-    return JsonResponse({'name': row.name, 'text': row.files.get('SKILL.md', '')})
+    return JsonResponse({'name': row.name, 'revision': row.revision, 'text': row.files.get('SKILL.md', '')})
 
 
 def _has_local_hermes_skill(*parts):

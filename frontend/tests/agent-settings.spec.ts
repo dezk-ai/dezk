@@ -268,6 +268,7 @@ test('adding a bot confirms it, opens its chat and sets the model chosen for it'
   // Owner, 2026-11-08: its empty conversation greets the member, and a topic drafts its question.
   // docs/editions.md: the open templates and starting questions read only what the member gives, files and the web.
   await expect(page.locator('#bot-templates button.template', {hasText: 'Inbox Triage'})).toContainText('Sort messages by what needs me');
+  await expect(page.locator('#bot-templates button.template', {hasText: 'Chief of Staff'})).toContainText('Starter routine (paused): Morning briefing');
   await page.keyboard.press('Escape');
   await expect(page.locator('#chat-starters')).toContainText('Try a starting question');
   await expect(page.locator('#chat-starters button.chip')).toHaveText(['A web page to summarize', 'A file to review', 'Plan my week', 'Create a visual artifact']);
@@ -919,4 +920,48 @@ test('Agent settings modal: skill updates badge, room/assistant guards, hashchan
   await page.locator('#panes').getByRole('form', {name: 'New skill'}).getByRole('button', {name: 'Save'}).click();
   await expect(page.locator('#agent-settings')).toBeHidden();
   await expect(page.locator('#panes').getByRole('article', {name: 'Pane: weekly-report'}).getByRole('status')).toContainText('Saved and added to Assistant.');
+});
+
+test('template starter routine creates paused and Compare with template previews diff before loading draft', async ({page}) => {
+  const pausedCreates: any[] = [];
+  let updates = 0;
+  const customBot = '00000000-0000-4000-8000-0000000000c5';
+  const customConv = '00000000-0000-4000-8000-0000000000d5';
+  await start(page, {hash: '#conversation=' + conversation, chat: (action, body) => {
+    if (action === 'bot_create') return {json: {id: customBot, name: 'Chief of Staff'}};
+    if (action === 'ensure' && body.bot === customBot) return {json: customConv};
+    if (action === 'schedule_create_paused') {
+      pausedCreates.push(body);
+      return {json: {saved: true, routine: {id: 'r-paused', name: body.spec.name, paused: '2027-01-02T12:00:00Z'}}};
+    }
+    if (action === 'bot_update') { updates++; return {json: {id: customBot}}; }
+    if (action === 'bots') return {json: [
+      {id: bot, name: 'Assistant', default: true},
+      {id: customBot, name: 'Chief of Staff', instructions: 'My custom morning instructions.'},
+    ]};
+    if (action === 'conversation_bot' && body.conversation === customConv) return {json: {bot: customBot, bot_version: customBot, name: 'Chief of Staff'}};
+    if (action === 'history_page' && body.conversation === customConv) return {json: {turns: [], next_before: null}};
+    if (action === 'schedules') return {json: []};
+    return undefined;
+  }});
+  await page.getByRole('button', {name: 'Add an agent'}).click();
+  await page.locator('#bot-templates button.template', {hasText: 'Chief of Staff'}).click();
+  await page.locator('#bot-create').click();
+  await expect.poll(() => pausedCreates.length).toBe(1);
+  expect(pausedCreates[0].conversation).toBe(customConv);
+  expect(pausedCreates[0].spec.name).toBe('Morning briefing');
+  expect(pausedCreates[0].spec.calendar.weekdays).toEqual([0, 1, 2, 3, 4]);
+  expect(pausedCreates[0].spec.calendar.start_local).toBe('08:30');
+  // Editing a Chief of Staff agent whose instructions differ shows Compare with template.
+  await page.locator('#bot-list').getByRole('button', {name: 'Chief of Staff', exact: true}).click();
+  const modal = await openAgentSettings(page, 'Edit agent');
+  await modal.getByRole('button', {name: 'Compare with template'}).click();
+  const diff = modal.getByRole('region', {name: 'Template changes for Chief of Staff'});
+  await expect(diff).toContainText('− My custom morning instructions.');
+  await expect(diff).toContainText('+ You are my chief of staff.');
+  await diff.getByRole('button', {name: 'Load template into draft'}).click();
+  await expect(modal.getByRole('group', {name: 'Unsaved changes'})).toBeVisible();
+  expect(updates).toBe(0);
+  await modal.getByRole('button', {name: 'Discard'}).click();
+  await expect(modal.getByLabel('Agent instructions')).toHaveValue('My custom morning instructions.');
 });

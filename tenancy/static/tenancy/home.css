@@ -1403,6 +1403,16 @@ html[data-popout] .console-top{display:none}
 .routine-results-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .routine-results-head button{width:auto;margin:0}
 .routine-run-head{border-top:1px solid var(--line);padding-top:8px;margin-top:8px;color:var(--muted)}
+/* Inline diff preview for template instructions and skill revisions. */
+.diff-preview{display:grid;gap:6px;margin-top:6px;padding:8px 10px;background:var(--bubble);border:1px solid var(--line);border-radius:0;min-width:0}
+.diff-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;font-size:0.75rem;color:var(--muted)}
+.diff-lines{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.75rem;line-height:1.45;max-height:18em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.diff-line{padding:1px 6px}
+.diff-line.add{color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,transparent)}
+.diff-line.remove{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
+.diff-line.skip{color:var(--muted);font-style:italic}
+.diff-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.bot-template-diff-trigger,.agent-skill-diff{width:auto;margin:0;align-self:flex-start}
 /* ADR 0208: announcements occupy bounded normal flow, leaving the app usable. */
 #app-root:has(>.announcement-banners){display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 #app-root:has(>.announcement-banners)>.app{height:auto;min-height:0;flex:1}

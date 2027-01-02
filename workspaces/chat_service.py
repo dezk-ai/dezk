@@ -79,6 +79,7 @@ ADMISSION_CAPABILITIES = {
     # The owner previews and saves an edit of a routine.
     'schedule_preview': 'schedules',
     'schedule_edit': 'schedules',
+    'schedule_create_paused': 'schedules',
     # ADR 0133, 2026-10-11: approving the room a private routine posts to publishes to it.
     'schedule_room': 'shared_publication',
     'bots': 'private_chat',
@@ -163,7 +164,7 @@ ADMISSION_CAPABILITIES = {
 # fields; the sink of the tree composes any record (:func:`member_record`).
 RECORDED_ACTIONS = frozenset({
     'warmup', 'rename', 'reopen_conversation', 'job_stop', 'question_answer', 'goal_decide',
-    'schedule_cancel', 'schedule_pause', 'schedule_run_now', 'schedule_edit', 'schedule_room',
+    'schedule_cancel', 'schedule_pause', 'schedule_run_now', 'schedule_edit', 'schedule_create_paused', 'schedule_room',
     'bot_skill_catalog_select', 'bot_skill_catalog_remove', 'bot_personal_select', 'bot_personal_remove',
     'personal_skill_forget', 'skill_personal_attach', 'skill_personal_detach',
     'room_post', 'room_consent', 'room_routine', 'room_share', 'room_context', 'room_context_file',
@@ -267,6 +268,7 @@ def audited_call(client, source, action, values, call):
     refused = lambda result: isinstance(result, dict) and (
         (action == 'room_share' and result.get('posted') is False)
         or (action == 'schedule_edit' and result.get('saved') is False)
+        or (action == 'schedule_create_paused' and result.get('saved') is False)
         or (action == 'schedule_run_now' and 'refused' in result)
         or (action == 'schedule_room' and result.get('approved') is False)
         or (action == 'question_answer' and result.get('answered') is False)
@@ -1199,6 +1201,7 @@ _ACTION_SCHEMAS = {
     'schedule_run_now': (frozenset({'conversation', 'schedule'}),),
     'schedule_preview': (frozenset({'conversation', 'schedule', 'spec', 'timezone'}),),
     'schedule_edit': (frozenset({'conversation', 'schedule', 'revision', 'spec', 'timezone'}),),
+    'schedule_create_paused': (frozenset({'conversation', 'spec', 'timezone'}),),
     'schedule_room': (
         frozenset({'conversation', 'schedule', 'decision'}),
         frozenset({'conversation', 'schedule', 'decision', 'digest'}),

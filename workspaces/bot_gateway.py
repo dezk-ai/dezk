@@ -653,6 +653,17 @@ class BotGateway:
         return self.content({'action': 'schedule_edit', 'cookie': cookie, 'revision': revision,
                              **_schedule_edit(conversation, schedule, spec, timezone)})
 
+    def schedule_create_paused(self, cookie, conversation, spec, timezone):
+        """Create a repeating starter routine already paused."""
+        _session(cookie)
+        identifier(conversation)
+        if type(spec) is not dict or not set(spec) <= SCHEDULE_EDIT_FIELDS:
+            raise ProviderDenied('Invalid schedule edit.')
+        if timezone is not None and (type(timezone) is not str or not 0 < len(timezone) <= 64):
+            raise ProviderDenied('Invalid schedule time zone.')
+        return self.content({'action': 'schedule_create_paused', 'cookie': cookie,
+                             'conversation': conversation, 'spec': spec, 'timezone': timezone})
+
     def skills(self, cookie, conversation):
         _session(cookie)
         identifier(conversation)

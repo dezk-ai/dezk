@@ -97,7 +97,13 @@ class SkillHubPageTests(TestCase):
         self.assertEqual(browsed, listed)
         text = reverse('skills-text-json')
         self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'published'}).json()['name'], 'published')
+        self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'published'}).json()['revision'], public.revision)
         self.assertIn('published', self.client.get(text, {'scope': 'platform', 'name': 'published'}).json()['text'])
+        self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'published', 'revision': str(public.revision)}).json()['revision'], public.revision)
+        self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'published', 'revision': '999'}).status_code, 404)
+        self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'published', 'revision': 'abc'}).status_code, 404)
+        self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'published', 'revision': '0'}).status_code, 404)
+        self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'draft', 'revision': '1'}).status_code, 404)
         self.assertEqual(self.client.get(text, {'scope': 'platform', 'name': 'draft'}).status_code, 404)
         self.assertEqual(self.client.get(text, {'scope': 'hermes', 'name': 'published'}).status_code, 404)
         # ADR 0247: a hub revision shows with no local row, and a click saves one signed, checked copy.

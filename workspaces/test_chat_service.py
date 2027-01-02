@@ -323,10 +323,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         if request['action'] == 'schedule_run_now':
             self.run_now_schedules = getattr(self, 'run_now_schedules', []) + [request['schedule']]
             return {'id': request['schedule'], 'due': '2026-12-31T00:00:00Z'}
-        if request['action'] in ('schedule_preview', 'schedule_edit'):
+        if request['action'] in ('schedule_preview', 'schedule_edit', 'schedule_create_paused'):
             self.schedule_edits = getattr(self, 'schedule_edits', []) + [
                 {key: value for key, value in request.items() if key != 'cookie'}]
-            return {'saved': True, 'routine': {'id': request['schedule'], 'prompt': request['spec']['prompt']}}
+            return {'saved': True, 'routine': {'id': request.get('schedule', SCHEDULE), 'prompt': request['spec']['prompt']}}
         if request['action'] == 'rename':
             # As the content service: only the owner's own current conversation.
             if request['conversation'] != self.conversation:
@@ -2463,8 +2463,18 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         self.assertEqual(self.run_now_schedules, [SCHEDULE])
         bad_run = await self.post('schedule_run_now', {'conversation': self.conversation, 'schedule': 'not-a-uuid'})
         self.assertIn(bad_run.status, (400, 404))
+        paused_body = {'conversation': self.conversation, 'spec': spec, 'timezone': 'UTC'}
+        created_paused = await self.post('schedule_create_paused', paused_body)
+        self.assertEqual(created_paused.status, 200)
+        self.assertEqual(self.schedule_edits[-1], {'action': 'schedule_create_paused', **paused_body})
+        for bad in ({**paused_body, 'spec': {**spec, 'preload_tools': []}},
+                    {**paused_body, 'timezone': 5},
+                    {**paused_body, 'schedule': SCHEDULE}):
+            with self.subTest(action='schedule_create_paused', body=bad):
+                self.assertIn((await self.post('schedule_create_paused', bad)).status, (400, 404))
         self.allowed = False
         self.assertEqual((await self.post('schedule_edit', {**body, 'revision': 2})).status, 403)
+        self.assertEqual((await self.post('schedule_create_paused', paused_body)).status, 403)
         self.assertEqual((await self.post('schedule_run_now', {'conversation': self.conversation, 'schedule': SCHEDULE})).status, 403)
 
 
