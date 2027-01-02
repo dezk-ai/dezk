@@ -48,9 +48,12 @@ function openManagedSetupTab(manageTab: string) {
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState<{text: string; row: string; error?: boolean}>({text: '', row: ''});
   const initialSaved = initial.keys.find(item => item.id === initial.key);
-  const initialProviderId = initial.dictation_engine === 'local' || (!initial.key && !initial.base_url)
+  const initialProviderId = initial.dictation_engine === 'local'
+    || (!initial.dictation_engine && !initial.key && !initial.base_url)
     ? LOCAL_DICTATION_PROVIDER.id
-    : voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls);
+    : (initial.key || initial.base_url
+      ? voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls)
+      : VOICE_PROVIDERS[0].id);
   const initialProvider = VOICE_PROVIDERS.find(item => item.id === initialProviderId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
   const initialProviderEndpoint = voiceProviderUrl(initialProvider, initial.provider_urls);
   const initialDefaultModel = initial.model || initialProvider.models[0]?.id || initial.suggested_models[initialProvider.keyProvider] || '';

@@ -197,6 +197,7 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   const auto = page.getByRole('checkbox', {name: /Auto-read replies/});
   const [check, label] = [(await auto.boundingBox())!, (await page.locator('#read-aloud-auto + span').boundingBox())!];
   expect([check.x + check.width <= label.x, Math.abs(check.y - label.y) < 12]).toEqual([true, true]);
+  // Remove the synthetic #account drawer overlay mounted above so it does not cover #voice-settings-view.
   await page.evaluate(() => document.getElementById('account')?.remove());
   // On-device TinyASR dictation hides key/model fields and saves cleanly without a company key.
   await page.route('**/company/voice-settings', async route => {

@@ -358,9 +358,11 @@ Companies without a speech key can enable on-device browser dictation (`SpeechSe
   Recordings stay inside the browser and are never sent to the Dezk host or a third-party provider.
 - While `dictation_engine = "local"`, `/api/speech/transcribe` and `/chat/speech/stream` refuse requests (404).
 - Server-side provider dictation (`dictation_engine = "provider"`) remains available for Managed AI and BYOK configurations.
-- On-device TinyASR dictation and browser voices are the defaults for new companies and for unconfigured Admin Voice views.
+- On 2027-01-02 the product owner made on-device TinyASR dictation and browser voices the defaults for new companies and for existing companies with no saved `SpeechSetting` row.
+  Any saved company row where an administrator turned dictation off or selected a cloud speech provider stays unchanged.
   Dezk Managed AI setup keeps on-device TinyASR dictation and browser voices unless an administrator explicitly selects a cloud speech provider or turns voice off.
 - TinyASR also replaces Moonshine Tiny INT8 for unenrolled custom wake-word spotting and live capture previews, and the Moonshine ONNX assets are removed.
+- Single-threaded TinyASR performance on Firefox and Safari remains to be checked in follow-up browser testing.
 - This amendment does not cover multilingual TinyASR language packs or bundling the model inside the desktop installer (tracked separately).
 
 ## Required behavioral tests
