@@ -755,6 +755,14 @@ test('Agent settings modal Escape layering and focus trap keep inner widgets con
   await expect(modal).toBeHidden();
   await expect(page.locator('#chat-text')).toBeFocused();
   await expect(page.locator('#chat-text')).toHaveValue(/^Edit the routine "Morning digest".*\nexisting unsent note$/);
+  // Clicking Ask agent to edit again preserves edits already typed after the prefix.
+  const editedDraft = (await page.locator('#chat-text').inputValue()) + ' change it to Fridays';
+  await page.locator('#chat-text').fill(editedDraft);
+  await page.locator('#agent-pill').click();
+  await modal.getByRole('tab', {name: 'Routines'}).click();
+  await modal.getByRole('button', {name: 'Ask agent to edit: Morning digest'}).click();
+  await expect(modal).toBeHidden();
+  await expect(page.locator('#chat-text')).toHaveValue(editedDraft);
   await page.locator('#agent-pill').click();
   await modal.getByRole('tab', {name: /^Skills(?:,|$)/}).click();
   const search = modal.getByRole('searchbox', {name: 'Search skills'});
