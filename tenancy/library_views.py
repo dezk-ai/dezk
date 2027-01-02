@@ -8,12 +8,12 @@ These checks are application guards.
 import json
 import re
 
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import InboundApp, PublishedPage, SavedCollection, SavedItem, SavedSearch
+from .models import InboundApp, Membership, PublishedPage, SavedCollection, SavedItem, SavedSearch
 from .views import selected
 
 MAX_ITEMS = 500
@@ -392,35 +392,54 @@ def library_items(request):
     if err:
         return err
 
-    existing = SavedItem.objects.filter(
-        organization_id=member.organization_id,
-        membership=member,
-        kind=kind,
-        ref_key=ref_key,
-    ).first()
-    if existing is not None:
-        existing.title = title
-        existing.metadata = meta
-        if "collection_id" in payload:
-            existing.collection = collection
-        existing.save(update_fields=["title", "metadata", "collection", "updated_at"])
-        ok, reason = _dashboard_availability(member, [existing])[str(existing.id)]
-        return JsonResponse({"item": _serialize_item(existing, ok, reason)})
-
-    if SavedItem.objects.filter(organization_id=member.organization_id, membership=member).count() >= MAX_ITEMS:
-        return JsonResponse({"error": f"You can save at most {MAX_ITEMS} items."}, status=400)
-
-    item = SavedItem.objects.create(
-        organization_id=member.organization_id,
-        membership=member,
-        collection=collection,
-        kind=kind,
-        ref_key=ref_key,
-        title=title,
-        metadata=meta,
-    )
+    with transaction.atomic():
+        Membership.objects.select_for_update().filter(pk=member.pk).values_list("pk").first()
+        existing = SavedItem.objects.filter(
+            organization_id=member.organization_id,
+            membership=member,
+            kind=kind,
+            ref_key=ref_key,
+        ).first()
+        if existing is not None:
+            existing.title = title
+            existing.metadata = meta
+            if "collection_id" in payload:
+                existing.collection = collection
+            existing.save(update_fields=["title", "metadata", "collection", "updated_at"])
+            item = existing
+            created = False
+        else:
+            if SavedItem.objects.filter(organization_id=member.organization_id, membership=member).count() >= MAX_ITEMS:
+                return JsonResponse({"error": f"You can save at most {MAX_ITEMS} items."}, status=400)
+            try:
+                with transaction.atomic():
+                    item = SavedItem.objects.create(
+                        organization_id=member.organization_id,
+                        membership=member,
+                        collection=collection,
+                        kind=kind,
+                        ref_key=ref_key,
+                        title=title,
+                        metadata=meta,
+                    )
+                    created = True
+            except IntegrityError:
+                item = SavedItem.objects.filter(
+                    organization_id=member.organization_id,
+                    membership=member,
+                    kind=kind,
+                    ref_key=ref_key,
+                ).first()
+                if item is None:
+                    raise
+                item.title = title
+                item.metadata = meta
+                if "collection_id" in payload:
+                    item.collection = collection
+                item.save(update_fields=["title", "metadata", "collection", "updated_at"])
+                created = False
     ok, reason = _dashboard_availability(member, [item])[str(item.id)]
-    return JsonResponse({"item": _serialize_item(item, ok, reason)}, status=201)
+    return JsonResponse({"item": _serialize_item(item, ok, reason)}, status=201 if created else 200)
 
 
 @never_cache
@@ -482,19 +501,22 @@ def library_collections(request):
     name = _clean_text(payload.get("name"), MAX_NAME, required=True)
     if name is None:
         return JsonResponse({"error": "A collection name of 1 to 64 characters is required."}, status=400)
-    if SavedCollection.objects.filter(
-        organization_id=member.organization_id,
-        membership=member,
-    ).count() >= MAX_COLLECTIONS:
-        return JsonResponse({"error": f"You can create at most {MAX_COLLECTIONS} collections."}, status=400)
-    try:
-        row = SavedCollection.objects.create(
+    with transaction.atomic():
+        Membership.objects.select_for_update().filter(pk=member.pk).values_list("pk").first()
+        if SavedCollection.objects.filter(
             organization_id=member.organization_id,
             membership=member,
-            name=name,
-        )
-    except IntegrityError:
-        return JsonResponse({"error": "A collection with that name already exists."}, status=409)
+        ).count() >= MAX_COLLECTIONS:
+            return JsonResponse({"error": f"You can create at most {MAX_COLLECTIONS} collections."}, status=400)
+        try:
+            with transaction.atomic():
+                row = SavedCollection.objects.create(
+                    organization_id=member.organization_id,
+                    membership=member,
+                    name=name,
+                )
+        except IntegrityError:
+            return JsonResponse({"error": "A collection with that name already exists."}, status=409)
     return JsonResponse({"collection": _serialize_collection(row)}, status=201)
 
 
@@ -532,7 +554,8 @@ def library_collection_detail(request, collection_id):
         return JsonResponse({"error": "A collection name of 1 to 64 characters is required."}, status=400)
     row.name = name
     try:
-        row.save(update_fields=["name", "updated_at"])
+        with transaction.atomic():
+            row.save(update_fields=["name", "updated_at"])
     except IntegrityError:
         return JsonResponse({"error": "A collection with that name already exists."}, status=409)
     return JsonResponse({"collection": _serialize_collection(row)})
@@ -560,29 +583,45 @@ def library_searches(request):
     else:
         name = query[:MAX_NAME]
 
-    existing = SavedSearch.objects.filter(
-        organization_id=member.organization_id,
-        membership=member,
-        query=query,
-    ).first()
-    if existing is not None:
-        existing.name = name
-        existing.save(update_fields=["name", "updated_at"])
-        return JsonResponse({"search": _serialize_search(existing)})
-
-    if SavedSearch.objects.filter(
-        organization_id=member.organization_id,
-        membership=member,
-    ).count() >= MAX_SEARCHES:
-        return JsonResponse({"error": f"You can save at most {MAX_SEARCHES} searches."}, status=400)
-
-    row = SavedSearch.objects.create(
-        organization_id=member.organization_id,
-        membership=member,
-        name=name,
-        query=query,
-    )
-    return JsonResponse({"search": _serialize_search(row)}, status=201)
+    with transaction.atomic():
+        Membership.objects.select_for_update().filter(pk=member.pk).values_list("pk").first()
+        existing = SavedSearch.objects.filter(
+            organization_id=member.organization_id,
+            membership=member,
+            query=query,
+        ).first()
+        if existing is not None:
+            existing.name = name
+            existing.save(update_fields=["name", "updated_at"])
+            row = existing
+            created = False
+        else:
+            if SavedSearch.objects.filter(
+                organization_id=member.organization_id,
+                membership=member,
+            ).count() >= MAX_SEARCHES:
+                return JsonResponse({"error": f"You can save at most {MAX_SEARCHES} searches."}, status=400)
+            try:
+                with transaction.atomic():
+                    row = SavedSearch.objects.create(
+                        organization_id=member.organization_id,
+                        membership=member,
+                        name=name,
+                        query=query,
+                    )
+                    created = True
+            except IntegrityError:
+                row = SavedSearch.objects.filter(
+                    organization_id=member.organization_id,
+                    membership=member,
+                    query=query,
+                ).first()
+                if row is None:
+                    raise
+                row.name = name
+                row.save(update_fields=["name", "updated_at"])
+                created = False
+    return JsonResponse({"search": _serialize_search(row)}, status=201 if created else 200)
 
 
 @never_cache

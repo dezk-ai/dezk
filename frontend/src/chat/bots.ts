@@ -362,7 +362,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
     drawHeader();
   }
   if (state.conversation) {
-    ctx.views.view.update(state.conversation, state.lastTurns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);
+    ctx.views.view.update(state.conversation, state.lastTurns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, false, activeBot);
   }
   ctx.views.skillsView?.changed();
   void ctx.ops.applyTemplateSkills();

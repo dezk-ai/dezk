@@ -640,7 +640,7 @@ const TurnMoreMenu = memo(function TurnMoreMenu({
   return <ActionMenu ariaLabel="More actions for this answer" items={allItems} triggerClassName="quiet small-button chat-more" menuClassName="file-card-menu action-menu"/>;
 });
 
-export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, waitsBehind = false, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; waitsBehind?: boolean; isLast?: boolean}) {
+export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, botId, waitsBehind = false, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; botId?: string | null; waitsBehind?: boolean; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
   const showAlignment = a && !(a.mode === 'advisory' && a.decision === 'unavailable' && UNCONFIGURED.includes(a.reason || ''));
@@ -909,6 +909,7 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         metadata={{
           conversation,
           message: turn.message,
+          ...(botId && uuid(botId) ? {bot: botId} : {}),
           ...(botName ? {bot_name: botName.slice(0, 80)} : {}),
           ...(copied ? {snippet: copied.replace(/\s+/g, ' ').slice(0, 200)} : {}),
           ...(typeof turn.cursor === 'number' && turn.cursor >= 0 ? {turn: turn.cursor} : {}),

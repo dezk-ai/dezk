@@ -20,7 +20,7 @@ import {clearRecap, recapOf, useRecapState, type RecapItem} from './recap';
 import {RecapLine} from './recap-line';
 
 type Options = {actions: TurnActions; loadOlder: () => Promise<void>};
-type State = {conversation: string; turns: Turn[]; hasOlder: boolean; botNames: Record<string, string>; botName?: string | null; loading?: boolean};
+type State = {conversation: string; turns: Turn[]; hasOlder: boolean; botNames: Record<string, string>; botName?: string | null; botId?: string | null; loading?: boolean};
 
 // Bounded per-turn measured height cache (in-memory only, cleared on sign-out and unload)
 // so revisiting an agent estimates exact row heights and starts at the bottom on frame 1.
@@ -343,7 +343,7 @@ function Conversation({state: live, options, approvals, offline, reveal, onCommi
           {row.kind === 'notice' ? <NoticeRow notice={row.notice}/>
           : row.kind === 'question' ? options.actions.answerQuestion && <JobQuestionRow conversation={state.conversation} item={row.item} disabled={offline} answer={options.actions.answerQuestion} stop={options.actions.stopJob}/>
           : past.open.has(row.turn.message) ? <PastTurn turn={row.turn as ChatTurn}/>
-          : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn.outcome === 'incomplete' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
+          : <TurnView turn={row.turn as ChatTurn} conversation={state.conversation} actions={options.actions} offline={offline} approvals={approvals.cards(row.turn.run as string | undefined, !running(row.turn as ChatTurn))} botName={state.botName} botId={state.botId} waitsBehind={!!stoppable && row.turn.state === 'queued' && row.turn.outcome === 'incomplete' && row.turn !== stoppable} isLast={moment === null && row.turn.message === state.turns.at(-1)?.message}/>}
         </div>; })}
       </div>
     </div>
@@ -381,13 +381,13 @@ export function mount(container: HTMLElement, options: Options) {
   const draw = (state: State, onCommitted?: () => void) => root.render(<RegionBoundary name="This conversation" resetKey={state.conversation} onStopped={clearLoading}>
     <ChatShell state={state} options={options} reveal={reveal} onCommitted={onCommitted}/></RegionBoundary>);
   return {
-    update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false) {
+    update(conversation: string, turns: Turn[], hasOlder: boolean, botNames: Record<string, string> = {}, botName: string | null = null, fromCache = false, botId: string | null = null) {
       lastBotNames = botNames;
       const switching = !fromCache && (isLoading || lastConversation !== conversation);
       isLoading = false;
       lastConversation = conversation;
       container.dataset.hasTurns = turns.length > 0 ? 'true' : 'false';
-      const commit = () => draw({conversation, turns, hasOlder, botNames, botName}, clearLoading);
+      const commit = () => draw({conversation, turns, hasOlder, botNames, botName, botId}, clearLoading);
       if (switching) flushSync(commit); else commit();
       // ADR 0178: the panes beside the chat follow the same turns.
       publishTurns(conversation, turns);
@@ -407,7 +407,7 @@ export function mount(container: HTMLElement, options: Options) {
       clearLocalNotices();
       // Keep ChatShell mounted across cold agent switches so useApprovals stays alive
       // without restarting /approvals polling on every switch.
-      draw({conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, loading: true});
+      draw({conversation: '', turns: [], hasOlder: false, botNames: lastBotNames, botName: null, botId: null, loading: true});
       publishTurns('', []);
     },
     clear() { isLoading = false; lastConversation = ''; lastBotNames = {}; delete container.dataset.loading; delete container.dataset.hasTurns; clearLocalNotices(); clearRecap(); root.render(null); publishTurns('', []); },

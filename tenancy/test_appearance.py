@@ -275,8 +275,9 @@ class SavedLibraryTests(TestCase):
         return self.client.post(url, data=json.dumps(payload), content_type='application/json')
 
     def _switch_org(self, org):
+        member = self.member if org == self.company else self.second_member
         session = self.client.session
-        session['active_organization_id'] = str(org.id)
+        session['company_membership'] = str(member.pk)
         session.save()
 
     def test_saved_library_crud_isolation_availability_and_pruning(self):
@@ -298,13 +299,18 @@ class SavedLibraryTests(TestCase):
         self.client.force_login(self.user)
         self._switch_org(self.company)
 
-        # Create, rename, and duplicate-check a collection.
+        # Create, rename, and duplicate-check a collection (including duplicate rename savepoint).
         res = self._post(colls_url, {'name': 'Research'})
         self.assertEqual(res.status_code, 201)
         col_id = res.json()['collection']['id']
         self.assertEqual(self._post(colls_url, {'name': 'Research'}).status_code, 409)
+        temp_res = self._post(colls_url, {'name': 'Temp'})
+        self.assertEqual(temp_res.status_code, 201)
+        temp_id = temp_res.json()['collection']['id']
         col_detail = reverse('account-library-collection', args=[col_id])
+        self.assertEqual(self._post(col_detail, {'action': 'rename', 'name': 'Temp'}).status_code, 409)
         self.assertEqual(self._post(col_detail, {'action': 'rename', 'name': 'Q1 Notes'}).status_code, 200)
+        self.assertEqual(self._post(reverse('account-library-collection', args=[temp_id]), {'action': 'delete'}).status_code, 200)
 
         # Create backing PublishedPage and InboundApp (one active, one stopped).
         active_page = PublishedPage.objects.create(
@@ -387,6 +393,10 @@ class SavedLibraryTests(TestCase):
             self._post(reverse('account-library-search', args=[srch_id]), {'action': 'rename', 'name': 'Budget'}).status_code,
             200,
         )
+        dup_srch_res = self._post(searches_url, {'query': 'budget review', 'name': 'Budget v2'})
+        self.assertEqual(dup_srch_res.status_code, 200)
+        self.assertEqual(dup_srch_res.json()['search']['id'], srch_id)
+        self.assertEqual(dup_srch_res.json()['search']['name'], 'Budget v2')
 
         # Availability is reflected in GET /account/library.
         listed = self.client.get(list_url).json()

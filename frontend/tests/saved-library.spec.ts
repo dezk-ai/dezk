@@ -60,6 +60,7 @@ test('Saved Library manages collections, filters, unavailable notes, and stale p
     {id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', name: 'Budget notes', query: 'budget', created_at: now, updated_at: now},
   ];
   const pruned: Record<string, unknown>[] = [];
+  let savedMessageMeta: Record<string, unknown> | undefined;
 
   await page.route('https://app.test/account/library', async route => {
     await route.fulfill({json: {collections, items, searches}});
@@ -86,6 +87,7 @@ test('Saved Library manages collections, filters, unavailable notes, and stale p
   });
   await page.route('https://app.test/account/library/items', async route => {
     const body = JSON.parse(route.request().postData() || '{}');
+    if (body.kind === 'message') savedMessageMeta = body.metadata;
     const created = {
       id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
       kind: body.kind,
@@ -128,6 +130,7 @@ test('Saved Library manages collections, filters, unavailable notes, and stale p
   await expect(starMessage).toHaveAttribute('aria-pressed', 'false');
   await starMessage.click();
   await expect(starMessage).toHaveAttribute('aria-pressed', 'true');
+  expect(savedMessageMeta?.bot).toBe(bot);
   await starMessage.click();
   await expect(starMessage).toHaveAttribute('aria-pressed', 'false');
 
