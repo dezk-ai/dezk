@@ -461,8 +461,9 @@ class RoutineInboxStateTests(TestCase):
         return self.client.post(url, data=json.dumps(payload), content_type='application/json')
 
     def _switch_org(self, org):
+        member = self.member if org == self.company else self.second_member
         session = self.client.session
-        session['active_organization_id'] = str(org.id)
+        session['company_membership'] = str(member.pk)
         session.save()
 
     def test_routine_inbox_state_crud_isolation_and_non_destructive_archive(self):
