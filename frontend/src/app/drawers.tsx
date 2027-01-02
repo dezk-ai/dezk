@@ -3,6 +3,8 @@ import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState
 import type {AccountPage, Bootstrap} from '../app-types';
 import {SharedGallery} from '../inbound-apps';
 import type {LibrarySection} from '../library-store';
+import {RoutineInbox} from '../routine-inbox';
+import type {RoutineInboxSection} from '../routine-inbox-store';
 import {openBeside} from '../panes';
 import {closeRightSidebarOverlay, useRightSidebarOverlay} from '../right-sidebar/store';
 import type {Drawer, Tab} from '../route';
@@ -162,6 +164,7 @@ export type AppDrawersProps = {
   accountPage: AccountPage | null;
   agentSection: AgentSection;
   librarySection: LibrarySection;
+  routineInboxSection: RoutineInboxSection;
   assistantBot: boolean;
   skillUpdates: number;
   backTarget: string;
@@ -177,12 +180,13 @@ export type AppDrawersProps = {
   onSetAccountPage: (page: AccountPage | null) => void;
   onSetAgentSection: (section: AgentSection) => void;
   onSetLibrarySection: (section: LibrarySection) => void;
+  onSetRoutineInboxSection: (section: RoutineInboxSection) => void;
   onClose: (restoreFocus?: boolean) => void;
 };
 
 export const AppDrawers = memo(function AppDrawers({
-  data, csrf, drawer, tab, accountPage, agentSection, librarySection, assistantBot, skillUpdates, backTarget, backAriaLabel, companyTabs, peopleTabs, peoplePage,
-  shownTabs, railTabs, drawers, settingsNotices, onSetTab, onSetAccountPage, onSetAgentSection, onSetLibrarySection, onClose,
+  data, csrf, drawer, tab, accountPage, agentSection, librarySection, routineInboxSection, assistantBot, skillUpdates, backTarget, backAriaLabel, companyTabs, peopleTabs, peoplePage,
+  shownTabs, railTabs, drawers, settingsNotices, onSetTab, onSetAccountPage, onSetAgentSection, onSetLibrarySection, onSetRoutineInboxSection, onClose,
 }: AppDrawersProps) {
   const {shell, member} = data;
   const organization = member?.organization;
@@ -258,6 +262,9 @@ export const AppDrawers = memo(function AppDrawers({
     </EmbeddedPage>}
     {member && <EmbeddedPage id="library" title="Saved" backTarget={backTarget} backAriaLabel={backAriaLabel} label="Saved" open={drawer === 'library'} onClose={handleClose}>
       <SavedLibrary open={drawer === 'library'} section={librarySection} onSectionChange={onSetLibrarySection} onClose={handleClose} onOpenPane={onOpenAppPane}/>
+    </EmbeddedPage>}
+    {member && shell.chat && <EmbeddedPage id="routines" title="Routine inbox" backTarget={backTarget} backAriaLabel={backAriaLabel} label="Routine inbox" open={drawer === 'routines'} onClose={handleClose}>
+      <RoutineInbox open={drawer === 'routines'} section={routineInboxSection} onSectionChange={onSetRoutineInboxSection} onClose={handleClose}/>
     </EmbeddedPage>}
     {shell.chat && <section className="drawer create-agent-modal" id="chat-bots" role="dialog" aria-modal="true" aria-labelledby="chat-bots-title" hidden={drawer !== 'chat-bots'} aria-hidden={drawer !== 'chat-bots' || undefined}>
       <button className="icon close create-agent-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}><CloseIcon/></button>

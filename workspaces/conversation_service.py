@@ -162,7 +162,7 @@ class ConversationService(
     SHOWN_READS = 64
 
     REFRESHABLE_READS = frozenset({'history', 'history_page', 'changes', 'bots', 'bot_skills', 'bot_personal_skills',
-                                  'schedules', 'turn_bot', 'skill_install_prepare', 'conversations', 'active', 'conversation_search', 'past_conversations',
+                                  'schedules', 'turn_bot', 'skill_install_prepare', 'conversations', 'active', 'conversation_search', 'routine_inbox', 'past_conversations',
                                   'rooms', 'room_history', 'room_changes', 'jobs', 'goal', 'note_read'})
 
     # The world-wide repair pass ran on every schedule poll (every 5 s from

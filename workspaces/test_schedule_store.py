@@ -72,6 +72,15 @@ class ScheduleStoreTests(_ScheduleStoreFixture, unittest.TestCase):
             accepted = list(pool.map(propose, (self.store, other)))
         self.assertEqual(sorted(accepted), [False, True])
         self.assertEqual(len(self.store.list(self.owner, self.conversation)), PER_CONVERSATION)
+        # owner_inbox returns only the owner's routines grouped with fired turn ids.
+        fired_msg = str(uuid4())
+        target = self.store.list(self.owner, self.conversation)[0]['id']
+        self.store.fired(target, fired_msg, now=self.now + 600)
+        routines, turns_by_schedule = self.store.owner_inbox(self.owner)
+        self.assertIn(target, [item['id'] for item in routines])
+        self.assertEqual([t['message'] for t in turns_by_schedule[target]], [fired_msg])
+        stranger = {key: str(uuid4()) for key in ('tenant', 'subject', 'workspace')}
+        self.assertEqual(self.store.owner_inbox(stranger), ([], {}))
 
 
     def test_preload_hints_persist_and_invalid_hint_metadata_refuses_proposal(self):

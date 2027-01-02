@@ -35,6 +35,7 @@ class DispatchMixin:
         # ADR 0204: the owner's search of their own current private conversations.
         'conversation_search': (frozenset({'action', 'cookie', 'query'}),
                                 frozenset({'action', 'cookie', 'query', 'cursor'})),
+        'routine_inbox': (frozenset({'action', 'cookie'}),),
         'learn_draft': (frozenset({'action', 'cookie', 'conversation', 'draft'}),),
         'learn_draft_close': (frozenset({'action', 'cookie', 'conversation', 'draft'}),),
         # ADR 0317: the member's choice for one agent, and the undo of what one turn saved.
@@ -217,6 +218,7 @@ class DispatchMixin:
         'goal_decide': '_handle_store_goal_decide',
         'rename': '_handle_store_rename',
         'conversation_search': 'conversation_search',
+        'routine_inbox': 'routine_inbox',
         'learn_draft': '_handle_store_learn_draft',
         'learn_draft_close': '_handle_store_learn_draft_close',
         'bot_memory_capture': '_handle_store_bot_memory_capture',

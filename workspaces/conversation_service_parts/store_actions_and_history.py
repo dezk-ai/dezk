@@ -257,6 +257,99 @@ class StoreActionsAndHistoryMixin:
             item.update(bot=bot, bot_name=names.get(bot) if names is not None else None)
         return page
 
+    def routine_inbox(self, store, owner, request):
+        """Group scheduled routine runs per routine for the signed-in owner, read-only."""
+        cs = _cs()
+        if self.schedules is None:
+            return {'routines': []}
+        self.reconcile_schedules(owner, store)
+        schedules, turns_by_schedule = self.schedules.owner_inbox(owner, limit=50, turns_limit=400)
+        if not schedules:
+            return {'routines': []}
+        names = ({bot['id']: bot['name'] for bot in self.bots.list(owner)} if self.bots is not None else {})
+        conv_messages = {}
+        owned_convs = {}
+        for item in schedules:
+            conv = item['conversation']
+            if conv not in owned_convs:
+                owned_convs[conv] = bool(store.owned(owner['subject'], conv))
+            if not owned_convs[conv]:
+                continue
+            turn_entries = turns_by_schedule.get(item['id'], [])[:8]
+            msg_ids = [entry['message'] for entry in turn_entries if entry.get('message')]
+            if msg_ids:
+                bucket = conv_messages.setdefault(conv, [])
+                for msg_id in msg_ids:
+                    if msg_id not in bucket:
+                        bucket.append(msg_id)
+
+        summaries_by_conv = {}
+        problems_by_conv = {}
+        quiet_by_conv = {}
+        for conv, msg_ids in conv_messages.items():
+            summaries_by_conv[conv] = store.routine_run_summaries(owner['subject'], conv, msg_ids)
+            problems_by_conv[conv] = store.routine_problems(owner['subject'], conv, msg_ids)
+            quiet_by_conv[conv] = store.quiet_routine_runs(owner['subject'], conv, msg_ids)
+
+        routines = []
+        max_bytes = 56000
+        used_bytes = len(b'{"routines":[]}')
+        for item in schedules:
+            conv = item['conversation']
+            if not owned_convs.get(conv):
+                continue
+            prompt_text = ' '.join((item.get('prompt') or '').split())
+            if len(prompt_text) > 200:
+                prompt_text = prompt_text[:199].rstrip() + '…'
+            bot = item.get('bot')
+            runs = []
+            sum_map = summaries_by_conv.get(conv, {})
+            prob_map = problems_by_conv.get(conv, {})
+            quiet_set = quiet_by_conv.get(conv, set())
+            for entry in turns_by_schedule.get(item['id'], [])[:8]:
+                msg_id = entry.get('message')
+                if not msg_id:
+                    continue
+                summary = sum_map.get(msg_id)
+                if summary is None:
+                    continue
+                run = dict(summary)
+                if msg_id in prob_map:
+                    run['problem'] = prob_map[msg_id]
+                if msg_id in quiet_set:
+                    run['silent'] = True
+                    run['status'] = 'nothing_to_report'
+                if 'started_at' not in run and entry.get('started') is not None:
+                    run['started_at'] = entry['started']
+                runs.append(run)
+            record = {
+                'id': item['id'],
+                'label': cs.routine_label(item.get('name'), item.get('prompt') or ''),
+                'conversation': conv,
+                'prompt': prompt_text,
+                'state': item['state'],
+                'due': item['due'],
+                'fired_count': item['fired_count'],
+                'fired_at': item.get('fired_at'),
+                'runs': runs,
+            }
+            if bot:
+                record['bot'] = bot
+                if bot in names:
+                    record['bot_name'] = names[bot]
+            for opt in ('every_seconds', 'timezone', 'calendar', 'paused', 'stopped'):
+                if opt in item and item[opt] is not None:
+                    record[opt] = item[opt]
+            if self.rooms is not None:
+                if (room := self.rooms.relay_view(owner['tenant'], owner['subject'], item['id'])) is not None:
+                    record['room'] = {'name': room['name'], 'state': room['state']}
+            encoded = len(cs.canonical(record).encode('utf-8')) + 1
+            if used_bytes + encoded > max_bytes:
+                break
+            routines.append(record)
+            used_bytes += encoded
+        return {'routines': routines}
+
     def _handle_store_action(self, action, request, owner, content, custody, keys):
         cs = _cs()
         access = cs.ConversationAccess(self.consumer, content, custody, keys, self.key_windows)

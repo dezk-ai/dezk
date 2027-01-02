@@ -28,6 +28,7 @@ from .identity import (
     SavedCollection,
     SavedItem,
     SavedSearch,
+    RoutineInboxState,
     ActivitySettingChange,
     ComputerSizeChange,
 )
@@ -222,6 +223,7 @@ __all__ = [
     "SavedCollection",
     "SavedItem",
     "SavedSearch",
+    "RoutineInboxState",
     "ActivitySettingChange",
     "ComputerSizeChange",
     "PolicyProfile",

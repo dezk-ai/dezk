@@ -26,7 +26,7 @@ export const SHORT_WINDOW = 760;
 
 export function classifyDrawer(drawer: Drawer | null, extensionDrawerIds: readonly string[]): DrawerClassification {
   if (!drawer) return null;
-  if (drawer === 'settings' || drawer === 'activity' || drawer === 'apps' || drawer === 'library' || extensionDrawerIds.includes(drawer)) {
+  if (drawer === 'settings' || drawer === 'activity' || drawer === 'apps' || drawer === 'library' || drawer === 'routines' || extensionDrawerIds.includes(drawer)) {
     return 'embedded-page';
   }
   if (drawer === 'connectors' || drawer === 'alerts') return 'overlay-drawer';
@@ -325,6 +325,21 @@ export function resolveSidebarDestinations({
       tooltip: 'Saved',
       glyph: 'star',
       active: drawer === 'library',
+      inAdvancedMenu: false,
+    });
+  }
+  if (member && shell.chat) {
+    items.push({
+      id: 'routines',
+      buttonId: 'routines-button',
+      drawer: 'routines',
+      group: 'work',
+      presentation: 'embedded-page',
+      label: 'Routines',
+      ariaLabel: 'Routines',
+      tooltip: 'Routines',
+      glyph: 'routines',
+      active: drawer === 'routines',
       inAdvancedMenu: false,
     });
   }

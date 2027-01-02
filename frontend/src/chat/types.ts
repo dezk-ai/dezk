@@ -23,7 +23,7 @@ import {
  * `actions` and the `retried` reads that a fresh enrollment can refuse once. */
 export const OPEN_READS: readonly string[] = [
   'activity_state', 'activity_ack', 'activity_stop',
-  'room_reviews', 'shown_versions', 'conversation_files', 'run_usage',
+  'room_reviews', 'shown_versions', 'conversation_files', 'run_usage', 'routine_inbox',
 ];
 
 export const pageReads = (field: 'actions' | 'retried') =>

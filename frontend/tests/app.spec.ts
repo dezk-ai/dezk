@@ -1762,7 +1762,7 @@ test('#188 the rail puts My Work first and its footer shows Reconnecting… when
     .map(selector => element.querySelector(selector)!.getBoundingClientRect().top));
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(await rail.locator('[data-rail-group="work"] .rail-link').evaluateAll(links => links.map(link => link.getAttribute('aria-label'))))
-    .toEqual(['Connections', 'Saved']);
+    .toEqual(['Connections', 'Saved', 'Routines']);
   const box = (await rail.boundingBox())!, top = (await page.locator('#console-top').boundingBox())!;
   expect(box.x).toBe(0);
   // The owner (2026-11-03): the rail runs from the window's top; the footer holds its foot.
@@ -1795,7 +1795,7 @@ test('ADR 0178 rail groups show Company entries only with the capability that op
   const member = bootstrap({});
   (member.shell as any).settings = false;
   await start(page, {data: member});
-  await expect(page.locator('[data-rail-group="work"] .rail-link')).toHaveCount(2);
+  await expect(page.locator('[data-rail-group="work"] .rail-link')).toHaveCount(3);
   await expect(page.locator('[data-rail-group="company"] .rail-link')).toHaveCount(1);
   await expect(page.locator('[data-rail-group="company"]')).toContainText('Shared');
   await expect(page.locator('[data-rail-group="company"]').getByRole('button', {name: 'Admin', exact: true})).toHaveCount(0);

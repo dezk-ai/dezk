@@ -106,7 +106,7 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
   useEffect(() => subscribeServiceHealth(setServiceUnavailable), []);
 
   const nav = useDrawerNavigation({data, initial, caps, opener, pendingBotActionRef});
-  const {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, librarySection, setLibrarySection, tab, setTab, open, close, crumbList} = nav;
+  const {drawer, drawerRef, setDrawer, openedByKeyboard, accountPage, setAccountPage, agentSection, setAgentSection, librarySection, setLibrarySection, routineInboxSection, setRoutineInboxSection, tab, setTab, open, close, crumbList} = nav;
   const drawerIds = useMemo(() => drawers.map(item => item.id), [drawers]);
   useActivityView(drawer);
   useMountControllers({data, options, canOpenDesktop, drawers, rails, drawer, rightOverlay: activeOverlay, tab, onSetTab: setTab, onOpen: open});
@@ -291,10 +291,10 @@ function App({data, options}: {data: Bootstrap; options: Options}) {
         roomOpen={roomOpen} extensionAssistantOpen={extensionAssistantOpen}
         approvalRoutes={approvalRoutes} onUnreadChange={setAlertUnread}/></RegionBoundary>
       <RegionBoundary name="The settings" className="floating" resetKey={`${drawer ?? ''}:${tab ?? ''}:${accountPage ?? ''}`}><AppDrawers data={data} csrf={csrf} drawer={drawer} tab={tab} accountPage={accountPage}
-        agentSection={agentSection} librarySection={librarySection} assistantBot={assistantBot} skillUpdates={skillUpdates} backTarget={backTarget.label} backAriaLabel={backTarget.ariaLabel}
+        agentSection={agentSection} librarySection={librarySection} routineInboxSection={routineInboxSection} assistantBot={assistantBot} skillUpdates={skillUpdates} backTarget={backTarget.label} backAriaLabel={backTarget.ariaLabel}
         companyTabs={companyTabs} peopleTabs={peopleTabs} peoplePage={peoplePage} shownTabs={shownTabs}
         railTabs={railTabs} drawers={drawers} settingsNotices={settingsNotices}
-        onSetTab={setTab} onSetAccountPage={setAccountPage} onSetAgentSection={setAgentSection} onSetLibrarySection={setLibrarySection}
+        onSetTab={setTab} onSetAccountPage={setAccountPage} onSetAgentSection={setAgentSection} onSetLibrarySection={setLibrarySection} onSetRoutineInboxSection={setRoutineInboxSection}
         onClose={close}/></RegionBoundary>
       <dialog id="mobile-navigation" aria-label="Navigation"></dialog>
     </div>

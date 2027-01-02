@@ -221,6 +221,9 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.assistant_requests = getattr(self, 'assistant_requests', []) + [
                 {key: value for key, value in request.items() if key != 'cookie'}]
             return [] if request['action'] == 'bots' else {'calls': []}
+        if request['action'] == 'routine_inbox':
+            self.routine_inboxes = getattr(self, 'routine_inboxes', []) + [{key: value for key, value in request.items() if key != 'cookie'}]
+            return {'routines': []}
         if request['action'] == 'conversation_search':
             # As the content service: the signed-in owner's own conversations only.
             self.searches = getattr(self, 'searches', []) + [{key: value for key, value in request.items() if key != 'cookie'}]
@@ -1252,6 +1255,13 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             with self.subTest(body=body):
                 self.assertEqual((await self.post('conversation_search', body)).status, 400)
         self.assertEqual(len(self.searches), 2)
+        self.assertEqual(audit, [])
+        calls.clear()
+        response = await self.post('routine_inbox', {})
+        self.assertEqual((response.status, await response.json()), (200, {'routines': []}))
+        self.assertEqual(calls, [('schedules', self.owner['subject'])])
+        self.assertEqual(self.routine_inboxes, [{'action': 'routine_inbox'}])
+        self.assertEqual((await self.post('routine_inbox', {'extra': 1})).status, 400)
         self.assertEqual(audit, [])
 
     async def test_a_new_turn_wakes_the_owners_host_once(self):

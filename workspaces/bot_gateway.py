@@ -553,6 +553,11 @@ class BotGateway:
             request['cursor'] = cursor
         return self.content(request)
 
+    def routine_inbox(self, cookie):
+        """Return the owner's routines grouped with recent run summaries."""
+        _session(cookie)
+        return self.content({'action': 'routine_inbox', 'cookie': cookie})
+
     def jobs(self, cookie, conversation):
         """ADR 0316 section 3: the background jobs of this conversation's agent, for its owner."""
         _session(cookie)
