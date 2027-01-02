@@ -11,6 +11,7 @@ import {useOnScreen} from './clock-store';
 import {useAccents} from './bot-accents';
 import {REACH_NAME, offeredReaches, reachLine} from './reach';
 import {Slot} from './slots';
+import {StarButton} from './library-store';
 
 type Pending = {id: string; name: string; port: number; command: string; cwd: string; bot: string; created_at: string};
 type Live = {id: string; name: string; port: number; command: string; cwd: string; bot: string; link: string; created_at: string; request?: string | null; visibility?: string;
@@ -330,6 +331,10 @@ export const SharedGallery = memo(function SharedGallery({csrf, open, onOpen = o
             reach: item.reach, mine: item.mine, snapshot: item.kind === 'app' ? data : pages?.snapshot}}/>}
         </div>
         {!item.stopped && <Glyph name={item.reach} label={WHO[item.reach]}/>}
+        {!item.stopped && <StarButton kind="dashboard" title={item.title}
+          metadata={item.kind === 'app'
+            ? {app_id: item.id, dashboard_kind: 'app', ...(item.bot ? {bot: item.bot} : {})}
+            : {page_id: item.id, dashboard_kind: item.kind === 'file' ? 'file' : 'page', ...(item.bot ? {bot: item.bot} : {})}}/>}
         {item.mine && !item.stopped && <Manage item={item} busy={busy === item.key} choices={choices(item)}
           snapshot={item.kind === 'app' ? data : pages?.snapshot} onRefresh={refreshGallery}
           act={(target, action, value) => void act(target, action, value)}/>}

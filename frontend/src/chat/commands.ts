@@ -5,6 +5,7 @@ import {addLocalNotice} from '../command-notices';
 import {SearchRefused, setResultOpener, setSearcher, type SearchResult} from '../conversation-search';
 import {renameConversation, setConversationTitle, setRenamer, TitleRefused} from '../conversation-title';
 import {runningOf} from '../history';
+import {setSavedChatOpener, setSavedSearchRunner} from '../library-store';
 import {openBeside} from '../panes';
 import {PAST_EVENT, setPastLister, setPastRenamer, setReopener, type PastConversation} from '../past-conversations';
 import {RUN_STOP_EVENT} from '../run-strip';
@@ -156,7 +157,7 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
     })();
   };
 
-  setResultOpener(async result => {
+  const openConversationResult = async (result: {conversation: string; bot?: string | null; message?: string | null; turn?: number | null}) => {
     cancelSearchSettle?.();
     cancelSearchSettle = null;
     if (state.machine.stopped) return;
@@ -198,6 +199,20 @@ function registerHistoryIntegrations(ctx: ChatContext, usable: () => boolean): v
       }
     }
     if (owner === state.conversation) throw new SearchRefused('The conversation is open, but the matching message could not be shown.');
+  };
+  setResultOpener(openConversationResult);
+  setSavedChatOpener(async target => {
+    try {
+      await openConversationResult(target);
+    } catch (error) {
+      if (error instanceof SearchRefused) {
+        throw new Error(target.message ? 'This message is no longer available.' : 'This chat is no longer available.');
+      }
+      throw error;
+    }
+  });
+  setSavedSearchRunner(query => {
+    window.dispatchEvent(new CustomEvent('platform:conversation-search', {detail: {query, run: true}}));
   });
 }
 

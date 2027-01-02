@@ -5,7 +5,8 @@
  * refusal is a plain message. The chat edge and the content service check the
  * same limits and the owner again; this check is an application guard only.
  * The rail's search box and `/search <text>` both call `searchConversations`. */
-import {useRef, useSyncExternalStore, type ReactNode} from 'react';
+import {useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
+import {deleteSavedSearch, saveSearch, useLibrary} from './library-store';
 
 export const QUERY_LIMITS = [2, 200] as const;
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u;
@@ -126,8 +127,20 @@ const PART: Record<SearchResult['part'], string> = {title: 'Title', you: 'You', 
 /** The results under the rail's search box; `onClear` empties the box too. */
 export function ConversationSearchResults({onClear}: {onClear: () => void}) {
   const current = useConversationSearch();
+  const lib = useLibrary();
+  const [saving, setSaving] = useState(false);
   const opening = useRef(false);
   if (current.status === 'idle') return null;
+  const savedSearch = lib.searches.find(row => row.query === current.query.trim());
+  const toggleSavedSearch = async () => {
+    if (!current.query.trim() || saving) return;
+    setSaving(true);
+    try {
+      if (savedSearch) await deleteSavedSearch(savedSearch.id);
+      else await saveSearch(current.query);
+    } catch { /* keep current search visible */ }
+    finally { setSaving(false); }
+  };
   const open = async (result: SearchResult) => {
     if (!opener || opening.current) return;
     opening.current = true;
@@ -138,6 +151,11 @@ export function ConversationSearchResults({onClear}: {onClear: () => void}) {
   return <section className="conversation-search" aria-labelledby="conversation-search-heading" aria-busy={current.status === 'searching' || current.more}>
     <div className="conversation-search-head">
       <h3 id="conversation-search-heading">Conversations with “{current.query}”</h3>
+      <button type="button" className={'quiet small-button save-search-button' + (savedSearch ? ' is-saved' : '')}
+        aria-pressed={Boolean(savedSearch)} disabled={saving || !current.query.trim()}
+        onClick={() => void toggleSavedSearch()}>
+        {savedSearch ? 'Saved' : 'Save search'}
+      </button>
       <button type="button" className="icon conversation-search-clear" aria-label="Clear conversation search" title="Clear conversation search"
         onClick={() => { clearSearch(); onClear(); }}>×</button>
     </div>

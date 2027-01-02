@@ -2,9 +2,11 @@
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode} from 'react';
 import type {AccountPage, Bootstrap} from '../app-types';
 import {SharedGallery} from '../inbound-apps';
+import type {LibrarySection} from '../library-store';
 import {openBeside} from '../panes';
 import {closeRightSidebarOverlay, useRightSidebarOverlay} from '../right-sidebar/store';
 import type {Drawer, Tab} from '../route';
+import {SavedLibrary} from '../saved-library';
 import {SetupBadge} from '../setup-todos';
 import {useSlot} from '../slots';
 import {Account} from './account';
@@ -159,6 +161,7 @@ export type AppDrawersProps = {
   tab: Tab;
   accountPage: AccountPage | null;
   agentSection: AgentSection;
+  librarySection: LibrarySection;
   assistantBot: boolean;
   skillUpdates: number;
   backTarget: string;
@@ -173,12 +176,13 @@ export type AppDrawersProps = {
   onSetTab: (tab: Tab) => void;
   onSetAccountPage: (page: AccountPage | null) => void;
   onSetAgentSection: (section: AgentSection) => void;
+  onSetLibrarySection: (section: LibrarySection) => void;
   onClose: (restoreFocus?: boolean) => void;
 };
 
 export const AppDrawers = memo(function AppDrawers({
-  data, csrf, drawer, tab, accountPage, agentSection, assistantBot, skillUpdates, backTarget, backAriaLabel, companyTabs, peopleTabs, peoplePage,
-  shownTabs, railTabs, drawers, settingsNotices, onSetTab, onSetAccountPage, onSetAgentSection, onClose,
+  data, csrf, drawer, tab, accountPage, agentSection, librarySection, assistantBot, skillUpdates, backTarget, backAriaLabel, companyTabs, peopleTabs, peoplePage,
+  shownTabs, railTabs, drawers, settingsNotices, onSetTab, onSetAccountPage, onSetAgentSection, onSetLibrarySection, onClose,
 }: AppDrawersProps) {
   const {shell, member} = data;
   const organization = member?.organization;
@@ -251,6 +255,9 @@ export const AppDrawers = memo(function AppDrawers({
     {/* The Shared page (owner, 2026-11-10): a card opens beside the chat, so the page closes first. */}
     {member && <EmbeddedPage id="apps" title="Shared" backTarget={backTarget} backAriaLabel={backAriaLabel} label="Shared" open={drawer === 'apps'} onClose={handleClose}>
       <SharedGallery csrf={csrf} open={drawer === 'apps'} onOpen={onOpenAppPane}/>
+    </EmbeddedPage>}
+    {member && <EmbeddedPage id="library" title="Saved" backTarget={backTarget} backAriaLabel={backAriaLabel} label="Saved" open={drawer === 'library'} onClose={handleClose}>
+      <SavedLibrary open={drawer === 'library'} section={librarySection} onSectionChange={onSetLibrarySection} onClose={handleClose} onOpenPane={onOpenAppPane}/>
     </EmbeddedPage>}
     {shell.chat && <section className="drawer create-agent-modal" id="chat-bots" role="dialog" aria-modal="true" aria-labelledby="chat-bots-title" hidden={drawer !== 'chat-bots'} aria-hidden={drawer !== 'chat-bots' || undefined}>
       <button className="icon close create-agent-modal-close" type="button" data-close aria-label="Close" onClick={handleClose}><CloseIcon/></button>

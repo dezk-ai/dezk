@@ -2,6 +2,7 @@ import {Fragment, memo, useEffect, useMemo, useRef, useState} from 'react';
 import {ActionMenu, type ActionMenuItem} from './action-menu';
 import {ControlIcon} from './control-icons';
 import {useSimpleMode} from './interface-mode';
+import {StarButton} from './library-store';
 import {CopyButton} from './copy-button';
 import {isSilentIgnoreReply, replyText, speak, stopReading, useReplyListen} from './read-aloud';
 import {withoutSilentMarker} from './silent-run';
@@ -639,7 +640,7 @@ const TurnMoreMenu = memo(function TurnMoreMenu({
   return <ActionMenu ariaLabel="More actions for this answer" items={allItems} triggerClassName="quiet small-button chat-more" menuClassName="file-card-menu action-menu"/>;
 });
 
-export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, waitsBehind = false, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; waitsBehind?: boolean; isLast?: boolean}) {
+export const TurnView = memo(function TurnView({turn, conversation, actions, offline = false, approvals, botName, botId, waitsBehind = false, isLast = false}: {turn: ChatTurn; conversation: string; actions: TurnActions; offline?: boolean; approvals?: {done: ReactNode; waiting: ReactNode}; botName?: string | null; botId?: string | null; waitsBehind?: boolean; isLast?: boolean}) {
   const simple = useSimpleMode();
   const a = turn.alignment;
   const showAlignment = a && !(a.mode === 'advisory' && a.decision === 'unavailable' && UNCONFIGURED.includes(a.reason || ''));
@@ -903,6 +904,16 @@ export const TurnView = memo(function TurnView({turn, conversation, actions, off
         {turn.sources.map((source, index) => <SourceRecord key={index} source={source} index={index} message={turn.message} cited={!!turn.citations?.includes(source)}/>)}
       </details>}
       {copied && <CopyButton text={copied} className="quiet small-button chat-copy" iconOnly ariaLabel="Copy answer"/>}
+      {uuid(turn.message) && uuid(conversation) && <StarButton kind="message"
+        title={(turn.text || copied || 'Saved message').trim().replace(/\s+/g, ' ').slice(0, 120)}
+        metadata={{
+          conversation,
+          message: turn.message,
+          ...(botId && uuid(botId) ? {bot: botId} : {}),
+          ...(botName ? {bot_name: botName.slice(0, 80)} : {}),
+          ...(copied ? {snippet: copied.replace(/\s+/g, ' ').slice(0, 200)} : {}),
+          ...(typeof turn.cursor === 'number' && turn.cursor >= 0 ? {turn: turn.cursor} : {}),
+        }}/>}
       <TurnMoreMenu spoken={spoken} message={turn.message} conversation={conversation} items={moreItems}/>
       {shareStatus && <span className="muted small chat-share-status" role="status">{shareStatus}</span>}
       {!simple && (asked || took) && (

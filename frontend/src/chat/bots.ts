@@ -6,6 +6,7 @@ import {retry, sleep, type ClientError} from '../client';
 import {showToast} from '../toast';
 import {setConversationTitle} from '../conversation-title';
 import {PageHistory, type Page} from '../history';
+import {pruneLibrary} from '../library-store';
 import {forgetBotModel} from '../model-pill';
 import {rememberConversationAgent} from '../share-agent';
 import {PREFETCH_FRESH_MS, type BotLookup} from './cache';
@@ -361,7 +362,7 @@ async function refreshBots(ctx: ChatContext, local: BotsLocal): Promise<void> {
     drawHeader();
   }
   if (state.conversation) {
-    ctx.views.view.update(state.conversation, state.lastTurns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);
+    ctx.views.view.update(state.conversation, state.lastTurns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, false, activeBot);
   }
   ctx.views.skillsView?.changed();
   void ctx.ops.applyTemplateSkills();
@@ -701,8 +702,12 @@ export function createBotsController(ctx: ChatContext) {
       // A deleted agent's model pick would keep one of the member's places for its own model.
       if (action === 'bot_delete' && typeof payload.bot === 'string') {
         void forgetBotModel(payload.bot);
+        void pruneLibrary({kind: 'bot', bot: payload.bot});
         const conv = ctx.cache.getBotConversation(payload.bot);
-        if (conv) ctx.cache.deleteConversation(conv);
+        if (conv) {
+          void pruneLibrary({kind: 'chat', conversation: conv});
+          ctx.cache.deleteConversation(conv);
+        }
         ctx.cache.deleteBotConversation(payload.bot);
         ctx.cache.deleteBotSkills(payload.bot);
       }

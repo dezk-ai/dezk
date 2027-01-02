@@ -21,6 +21,7 @@ export const NAV_ICONS = {
   listShow: 'M3 3.5h14v13H3z M7.5 3.5v13 M11 7.5l2.5 2.5-2.5 2.5',
   /* The owner (2026-11-10): search and the assistants' gear were text glyphs, too small beside these. */
   search: 'M8.5 3a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M12.5 12.5l4.5 4.5',
+  star: 'M10 2.75l2.25 4.55 5 .73-3.62 3.53.85 4.99L10 14.2l-4.48 2.35.85-4.99L2.75 8.03l5-.73z',
   admin: 'M3.5 5.5h7 M14.5 5.5h2 M12.5 3.5v4 M3.5 10h2 M9.5 10h7 M7.5 8v4 M3.5 14.5h9 M14.5 12.5v4',
 } as const;
 export type NavIconName = keyof typeof NAV_ICONS;

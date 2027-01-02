@@ -97,6 +97,7 @@ export async function start(page: Page, {data = bootstrap() as unknown, status =
     if (url.pathname === '/static/tenancy/chat-assets/' + bundle) return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: assetBuffer('chat-assets/' + bundle)});
     if (url.pathname === '/__harness/app.js') return route.fulfill({contentType: 'application/javascript; charset=utf-8', body: assetBuffer('app.js')});
     if (url.pathname.startsWith('/api/announcements') || url.pathname.startsWith('/api/alerts/') || url.pathname.startsWith('/api/session/')
+        || url.pathname === '/account/library' || url.pathname.startsWith('/account/library/')
         || SPEC_ROUTES.has(url.pathname)) return route.fallback();
     if (url.pathname === '/api/service-health') {
       requests.push('service-health');

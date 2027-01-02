@@ -16,6 +16,7 @@ import {ActionMenu, type ActionMenuItem} from './action-menu';
 import {CodeView, decorateCode} from './code-preview';
 import {CHAR_LIMIT, FORMAT_DEPTH, languageOf} from './code-languages';
 import {ControlIcon} from './control-icons';
+import {StarButton} from './library-store';
 import {drawDiagrams, markdownDocument} from './markdown-document';
 import {startDownload, type DownloadStatus} from './download-feedback';
 import {OfficePreview} from './office-preview';
@@ -428,6 +429,10 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
       <span className="pane-views" ref={setViewSlot}/>
       <small className="muted pane-facts">{meta}</small>
       <span className="file-card-actions">
+        {!shared && follow?.path && <StarButton kind={kind === PAGE || follow.path.endsWith('.page.json') ? 'dashboard' : 'file'} title={caption}
+          metadata={kind === PAGE || follow.path.endsWith('.page.json')
+            ? {path: follow.path, dashboard_kind: 'file'}
+            : {path: follow.path, ...(follow.conversation ? {conversation: follow.conversation} : {})}}/>}
         {canOpenPdf && <button type="button" className="secondary small-button file-card-action" title="Open in new tab" disabled={busy} onClick={openPdf}><ControlIcon name="popout"/><span>Open</span></button>}
         <button type="button" className="secondary small-button file-card-icon-action" aria-label={downloadLabel} title={downloadLabel} disabled={busy || download.busy} aria-busy={download.busy} onClick={save}><ControlIcon name={download.busy ? 'spinner' : 'download'}/></button>
         {canShare && <button type="button" className="secondary small-button file-card-action" title="Share" aria-expanded={sharing} onClick={openShare}><ControlIcon name="share"/><span>Share</span></button>}
@@ -437,6 +442,10 @@ export function FileCard({source, name, title, type, size, autoOpen = false, com
       <span className="file-card-name" title={name}>{caption}</span>
       <small className="muted">{[LABELS[kind] || (kind ? 'File' : ''), sizeLabel(size), version].filter(Boolean).join(' · ')}</small>
       <span className="file-card-actions">
+        {!shared && follow?.path && <StarButton kind={kind === PAGE || follow.path.endsWith('.page.json') ? 'dashboard' : 'file'} title={caption}
+          metadata={kind === PAGE || follow.path.endsWith('.page.json')
+            ? {path: follow.path, dashboard_kind: 'file'}
+            : {path: follow.path, ...(follow.conversation ? {conversation: follow.conversation} : {})}}/>}
         {/* Console v2: a file open in a file pane shows that pane's number in place of Open beside. */}
         {primary === 'beside' && (pane > 0 ? <span className="pane-number num" title={`Open in file pane ${pane}`} aria-label={`Open in file pane ${pane}`}>{pane}</span>
           : <button type="button" className="secondary file-card-action" title="Open beside" onClick={beside}><ControlIcon name="beside"/><span>Open beside</span></button>)}

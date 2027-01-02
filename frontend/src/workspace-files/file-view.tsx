@@ -1,6 +1,7 @@
 /* File tab viewer, tab strip, and pane title for open workspace files. */
 import {useEffect, useState} from 'react';
 import {Preview, previewable, sizeLabel, TEXT_LIMIT} from '../file-preview';
+import {StarButton} from '../library-store';
 import {timeOfDay, useUtc} from '../time';
 import {useConversationFiles} from './conversation';
 import {useFiles} from './store';
@@ -32,7 +33,7 @@ export function FileView({tab}: {tab: Tab}) {
     <div className="files-path">
       <span className="files-crumbs num" title={'~/' + tab.path}>~ › {tab.path.split('/').join(' › ')}</span>
       <span className="files-meta num muted">{sizeLabel(tab.size)} · listed change {modified(tab, utc)}{tab.readAt ? ` · read ${timeOfDay(tab.readAt, {seconds: true, utc})}` : ''}</span>
-      <span className="files-path-actions"><button type="button" className="quiet small-button" aria-label={tab.paused ? `Resume updates for ${name}` : `Pause updates for ${name}`} aria-pressed={tab.paused} onClick={() => pauseTab(tab.path)}>{tab.paused ? 'Resume' : 'Pause'}</button><button type="button" className="quiet small-button" onClick={() => void copy()}>{copied || 'Copy path'}</button>
+      <span className="files-path-actions"><StarButton kind={tab.path.endsWith('.page.json') ? 'dashboard' : 'file'} title={name} metadata={tab.path.endsWith('.page.json') ? {path: tab.path, dashboard_kind: 'file'} : {path: tab.path}}/><button type="button" className="quiet small-button" aria-label={tab.paused ? `Resume updates for ${name}` : `Pause updates for ${name}`} aria-pressed={tab.paused} onClick={() => pauseTab(tab.path)}>{tab.paused ? 'Resume' : 'Pause'}</button><button type="button" className="quiet small-button" onClick={() => void copy()}>{copied || 'Copy path'}</button>
         <button type="button" className="secondary small-button" aria-label={`Download ${name}`} disabled={tab.busy || s.download.busy}
           onClick={() => void readTab(tab.path, true)}>Download</button></span>
     </div>

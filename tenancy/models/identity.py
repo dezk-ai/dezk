@@ -427,6 +427,109 @@ class TextPreferences(models.Model):
         app_label = "tenancy"
 
 
+class SavedCollection(models.Model):
+    """A member-owned named collection for organizing saved library references.
+
+    Deleting a collection keeps every saved item and never deletes underlying
+    conversations, files, or shared dashboards.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="saved_collections")
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="saved_collections")
+    name = models.CharField(max_length=64)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = "tenancy"
+        ordering = ["name", "created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "name"],
+                name="uniq_saved_collection_member_name",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "membership"], name="saved_coll_org_member_idx"),
+        ]
+
+
+class SavedItem(models.Model):
+    """A lightweight, member-scoped bookmark reference to a chat, message, file, or dashboard.
+
+    A saved item stores no file copy and grants no access: opening the referenced
+    object still uses its authorized endpoint.
+    """
+
+    KIND_CHAT = "chat"
+    KIND_MESSAGE = "message"
+    KIND_FILE = "file"
+    KIND_DASHBOARD = "dashboard"
+    KINDS = (KIND_CHAT, KIND_MESSAGE, KIND_FILE, KIND_DASHBOARD)
+    KIND_CHOICES = [
+        (KIND_CHAT, "Chat"),
+        (KIND_MESSAGE, "Message"),
+        (KIND_FILE, "File"),
+        (KIND_DASHBOARD, "Dashboard"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="saved_items")
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="saved_items")
+    collection = models.ForeignKey(
+        SavedCollection,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="items",
+    )
+    kind = models.CharField(max_length=16, choices=KIND_CHOICES)
+    ref_key = models.CharField(max_length=640)
+    title = models.CharField(max_length=200)
+    metadata = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = "tenancy"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "kind", "ref_key"],
+                name="uniq_saved_item_member_ref",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "membership", "kind"], name="saved_item_org_mem_kind_idx"),
+        ]
+
+
+class SavedSearch(models.Model):
+    """A member-owned saved conversation search query."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name="saved_searches")
+    membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name="saved_searches")
+    name = models.CharField(max_length=64)
+    query = models.CharField(max_length=200)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        app_label = "tenancy"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "query"],
+                name="uniq_saved_search_member_query",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["organization", "membership"], name="saved_srch_org_member_idx"),
+        ]
+
+
 class ActivitySettingChange(models.Model):
     """One immutable record of a security administrator changing a company
     activity setting (ADR 0178): presence on or off, or the run retention."""

@@ -26,7 +26,7 @@ export const SHORT_WINDOW = 760;
 
 export function classifyDrawer(drawer: Drawer | null, extensionDrawerIds: readonly string[]): DrawerClassification {
   if (!drawer) return null;
-  if (drawer === 'settings' || drawer === 'activity' || drawer === 'apps' || extensionDrawerIds.includes(drawer)) {
+  if (drawer === 'settings' || drawer === 'activity' || drawer === 'apps' || drawer === 'library' || extensionDrawerIds.includes(drawer)) {
     return 'embedded-page';
   }
   if (drawer === 'connectors' || drawer === 'alerts') return 'overlay-drawer';
@@ -313,6 +313,21 @@ export function resolveSidebarDestinations({
     active: rightOverlay !== undefined ? rightOverlay === 'connectors' : drawer === 'connectors',
     inAdvancedMenu: false,
   });
+  if (member) {
+    items.push({
+      id: 'library',
+      buttonId: 'library-button',
+      drawer: 'library',
+      group: 'work',
+      presentation: 'embedded-page',
+      label: 'Saved',
+      ariaLabel: 'Saved',
+      tooltip: 'Saved',
+      glyph: 'star',
+      active: drawer === 'library',
+      inAdvancedMenu: false,
+    });
+  }
   if (member) {
     items.push({
       id: 'apps',

@@ -120,7 +120,7 @@ export function createSubmissionController(ctx: ChatContext) {
     reconcileSentDraft(turns);
     if (fromCache) {
       page.history.dataset.conversation = state.conversation || '';
-      ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, true);
+      ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, true, currentBotId(state.machine));
       return;
     }
     // The rail's state dot follows whether this conversation has a turn in flight.
@@ -152,7 +152,7 @@ export function createSubmissionController(ctx: ChatContext) {
           .catch(exc => { closing.delete(run); showToast(exc.message, {tone: 'error', dedupeKey: 'chat-submission'}); });
       }
     }
-    ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name);
+    ctx.views.view.update(state.conversation!, turns, typeof state.pages?.before === 'number', botNamesOf(state.knownBots), state.header.name, false, currentBotId(state.machine));
     const last = turns[turns.length - 1];
     // The header's run strip and the status pills name the run that Stop ends, or the latest run.
     const latest = (runningTurn ?? last) as ChatTurn | undefined;
