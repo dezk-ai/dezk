@@ -22,7 +22,6 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
     models: [
       {id: 'gpt-4o-mini-transcribe', label: 'GPT-4o Mini Transcribe (fast)'},
       {id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe (highest accuracy)'},
-      {id: 'whisper-1', label: 'Whisper v1'},
     ],
   },
   {
@@ -32,7 +31,6 @@ export const VOICE_PROVIDERS: VoiceProvider[] = [
     url: 'https://models.dezk.ai',
     help: 'Uses your company’s Dezk Managed AI API key.',
     models: [
-      {id: 'whisper-1', label: 'Whisper v1'},
       {id: 'gpt-4o-mini-transcribe', label: 'GPT-4o Mini Transcribe'},
       {id: 'gpt-4o-transcribe', label: 'GPT-4o Transcribe'},
     ],
