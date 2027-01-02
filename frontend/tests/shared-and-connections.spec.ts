@@ -259,7 +259,24 @@ test('A published app opens in a sandboxed pane named by its record, follows a n
   await page.keyboard.press('Escape');
   await expect(headerApps).toBeFocused();
   await page.locator('#apps-button').click();
-  await page.locator('#apps').getByRole('button', {name: 'Notes demo', exact: true}).click();
+  const notesCard = page.locator('#apps').getByRole('listitem', {name: 'Notes demo', exact: true});
+  await expect(notesCard).toBeVisible();
+  // Clicking the star control inside the card stays above the full-card overlay and does not open the card.
+  await page.route('https://app.test/account/library', route => route.fulfill({json: {collections: [], items: [], searches: []}}));
+  await page.route('https://app.test/account/library/items', route => route.fulfill({status: 201, json: {item: {
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'dashboard', ref_key: `dashboard:app:${app.id}`,
+    title: 'Notes demo', metadata: {app_id: app.id, dashboard_kind: 'app'}, collection_id: null, available: true,
+    created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+  }}}));
+  const star = notesCard.locator('.star-button');
+  await expect(star).toBeVisible();
+  await star.click();
+  await expect(page.locator('#apps')).toBeVisible();
+  await expect(page.getByRole('article', {name: 'Pane: Notes demo'})).toHaveCount(0);
+  // Clicking anywhere on the card preview opens the app (not only the title label).
+  const thumbBox = await notesCard.locator('.shared-thumb').boundingBox();
+  expect(thumbBox).not.toBeNull();
+  await page.mouse.click(thumbBox!.x + thumbBox!.width / 2, thumbBox!.y + thumbBox!.height / 2);
   const pane = page.getByRole('article', {name: 'Pane: Notes demo'});
   await expect(pane).toHaveCount(1);
   // Owner, 2026-11-14: beside panes the agent float holds the same count, and the header stays hidden.
