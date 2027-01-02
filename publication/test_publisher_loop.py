@@ -297,9 +297,9 @@ class PostgresLoopTests(TransactionTestCase):
         self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=1)], ['control'])
         # A content service's notice that work waits for its authority reaches the publisher only; other keys do not.
         from workspaces.stream_wake import AUTHORITY_DUE, NOTIFY
-        edge.execute(NOTIFY, [['page', AUTHORITY_DUE]])
+        edge.execute(NOTIFY, [['page', AUTHORITY_DUE, 'after']])
         self.assertEqual(wake.wait(1), AUTHORITY_DUE)
-        self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=1)], ['page'])
+        self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=2)], ['page', 'after'])
         wake.connection.close()
         self.assertTrue(wake.connect())
 

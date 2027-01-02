@@ -1046,7 +1046,7 @@ async def read_due_work(target, router, admit_owner, due, notices=None, *, now=N
     A notice from the publisher that it published the authority of a turn reads the due room turns, agent
     messages and background jobs at once, and once more a second later, because the node can install that
     authority after the notice. A notice names no company and grants nothing: the
-    read is the same ``room.due``, and each host checks its owner. An application guard.
+    reads are those of the poll, and each host checks its owner. An application guard.
     """
     now = time.monotonic() if now is None else now
     noticed = notices is not None and bool(notices.take())

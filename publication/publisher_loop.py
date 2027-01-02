@@ -77,7 +77,7 @@ class PostgresWake:
         try:
             with closing(self.connection.notifies(timeout=seconds, stop_after=1)) as notices:
                 notice = next(notices, None)
-                return AUTHORITY_DUE if notice is not None and notice.payload == AUTHORITY_DUE else notice is not None
+                return AUTHORITY_DUE if notice is not None and notice.channel == 'authority_due' else notice is not None
         except Exception:
             self.close()
             raise
