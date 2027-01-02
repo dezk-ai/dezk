@@ -173,7 +173,9 @@ def namespace_rules():
     It is the deny-default ruleset (``RULESET``). A live DNS lease redirects
     synthetic HTTPS to the local recovery gateway. That application guard
     requires a checked live mapping before an upstream dial. Without local
-    admission or a live site grant, only a header-only IPv4 reset can leave.
+    admission or a live site grant, only a header-only IPv4 reset and the ICMP
+    refusal of a name lookup can leave; the refusal quotes only the guest's own
+    packet. Without it each lookup of a guest without web access waits 10 seconds.
     No rule renews a mapping or a retired generation.
 
     The route part of the egress path (``egress_routes``) can add lines at the
@@ -246,6 +248,7 @@ RULESET = '''table inet browser {
  iifname "tap0" ip saddr @address_clients ip daddr 10.77.0.1 tcp dport 15001 accept
  iifname "tap0" ip saddr 10.77.0.2 ip daddr 10.77.0.1 tcp dport 15003 accept
  iifname "tap0" ip saddr 10.77.0.2 ip daddr 10.77.0.1 tcp dport 15005 accept
+ iifname "tap0" ip saddr 10.77.0.2 ip daddr 10.77.0.53 udp dport 53 reject with icmp port-unreachable
  }
  chain output { type filter hook output priority 0; policy drop;
  oifname "lo" accept
@@ -257,6 +260,7 @@ RULESET = '''table inet browser {
  oifname "tap0" ip daddr @address_clients ip saddr 10.77.0.1 tcp sport 15001 accept
  oifname "tap0" ip daddr 10.77.0.2 ip saddr 10.77.0.1 tcp sport 15003 accept
  oifname "tap0" ip daddr 10.77.0.2 ip saddr 10.77.0.1 tcp sport 15005 accept
+ oifname "tap0" ip daddr 10.77.0.2 ip saddr 10.77.0.53 icmp type destination-unreachable icmp code port-unreachable accept
  }
  chain forward { type filter hook forward priority 0; policy drop; }
  chain direct_prerouting { type nat hook prerouting priority -90; policy accept;
@@ -312,6 +316,9 @@ def create_network(state, logfile, fixture_script, *, fixture_dns=True, on_start
         # Install denial before any interface is enabled. Each direction checks the
         # live timed set; established flows receive no independent exemption.
         nft(state, namespace_rules())
+        # The kernel limits ICMP refusals to about one a second, and a lookup without one waits 10 seconds.
+        # The refusals of this namespace go only to its own guest.
+        command('ip', 'netns', 'exec', name, 'sysctl', '-q', '-w', 'net.ipv4.icmp_ratemask=0')
         command('ip', '-n', name, 'tuntap', 'add', 'dev', 'tap0', 'mode', 'tap', 'user', str(state['uid']))
         command('ip', '-n', name, 'addr', 'add', '10.77.0.1/24', 'dev', 'tap0')
         command('ip', '-n', name, '-6', 'addr', 'add', 'fd77::10/64', 'dev', 'tap0', 'nodad')
