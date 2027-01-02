@@ -300,6 +300,7 @@ class ContentPublisher:
                 self.call(content, {'action': 'schedule.bind', 'schedule': item['id'],
                                     'authority_digest': enrollment.session_digest,
                                     'conversation': item['conversation']})
+                self._turns_bound = getattr(self, '_turns_bound', set()) | {tenant}
                 self.stage = 'schedule-standing'
             enrolled[item['id']] = (source, time.monotonic(), tenant)
         self._schedules_enrolled = {key: value for key, value in enrolled.items()
@@ -455,7 +456,7 @@ class ContentPublisher:
                 self.stage = 'room-turn-bind'
                 self.call(content, {'action': 'room.bind', 'turn': item['id'],
                                     'authority_digest': enrollment.session_digest, 'workspace': workspace_id})
-                self._room_turns_bound = getattr(self, '_room_turns_bound', set()) | {tenant}
+                self._turns_bound = getattr(self, '_turns_bound', set()) | {tenant}
             enrolled[item['id']] = source
         if reuse:
             cadence.room_turns[tenant] = {key: value for key, value in enrolled.items() if key in pending}
@@ -486,14 +487,15 @@ class ContentPublisher:
         self.issuer.publish_pending(tenant)
         self.stage = 'node-authority'
         self.company_network(tenant).publish()
-        self.room_turns_published(tenant)
+        self.bound_turns_published(tenant)
         self.publish_skill_catalog(content, tenant)
 
-    def room_turns_published(self, tenant):
-        """A bound room turn's authority is published; the chat runtime reads its due list now.
+    def bound_turns_published(self, tenant):
+        """The authority of a bound room turn, background job or agent message is published; the chat runtime reads
+        its due lists now.
 
         The notice names no company and grants nothing. It only replaces a wait for the five-second poll."""
-        bound = getattr(self, '_room_turns_bound', set())
+        bound = getattr(self, '_turns_bound', set())
         if tenant not in bound:
             return
         bound.discard(tenant)

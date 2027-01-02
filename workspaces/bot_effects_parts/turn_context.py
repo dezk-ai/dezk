@@ -99,6 +99,7 @@ class TurnContextMixin:
                 raise
             be.logging.getLogger(__name__).warning('Agent message not stored: run=%s reason=%s', grant['run'], exc)
             return refused('unavailable')
+        self.content.authority_due()
         return {'status': 'queued', 'delivery': delivery}
 
     JOB_LIMITS = JOB_LIMITS
@@ -145,6 +146,7 @@ class TurnContextMixin:
         if not jobs:
             # The delivery was recorded before: the jobs are the ones that call stored.
             jobs = start()
+        self.content.authority_due()
         return {'status': 'queued',
                 'jobs': [{'task_index': index, 'job': job, 'state': 'queued'} for index, job in enumerate(jobs)]}
 

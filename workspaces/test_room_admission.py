@@ -120,10 +120,14 @@ class RuntimeAdmissionTests(TestCase):
                 self.assertTrue(all(self.router.hosts[owner['workspace']].owner.fields() == owner for owner in owners))
                 # A new host asks for its due turn on its first tick, not after the next poll.
                 self.assertTrue(all(getattr(host, 'due_pending', False) for host in self.admitted))
+                for host in self.admitted:
+                    host.wake_checked = 1.0
                 self.due(owners)  # Completed hosts must not be provisioned again.
                 self.assertEqual(self.started, [])
                 # Their own hosts are flagged and nudged instead.
                 self.assertTrue(all(self.router.hosts[owner['workspace']].due_pending for owner in owners))
+                # Found work does not wait for the host's own pause between two checks.
+                self.assertTrue(all(self.router.hosts[owner['workspace']].wake_checked == 0 for owner in owners))
         self.assertEqual(self.store.provision.call_count, 15)
         self.assertEqual(self.model.admit_owner.call_count, 15)
         self.assertEqual(self.hosts.call_count, 15)
@@ -142,8 +146,8 @@ class RuntimeAdmissionTests(TestCase):
             for action in ('message.due', 'job.due', 'job.reports')])
         self.assertEqual(router.due.call_args_list, [call(known)] * 3)
         admit.assert_called_once_with(absent, room=False)
-        # The poll reads all due work every DUE_SECONDS; a room-due notice reads the room
-        # turns at once and once more a second later. A notice for another key reads nothing.
+        # The poll reads all due work every DUE_SECONDS; a notice of a published turn authority reads the room
+        # turns, messages and jobs at once and once more a second later. A notice for another key reads nothing.
         from .stream_wake import ROOM_DUE, WakeHub, room_key
         hub, reads = WakeHub(), []
         notices, due = hub.follow((ROOM_DUE,)), {'checked': 0., 'again': None}
@@ -158,9 +162,9 @@ class RuntimeAdmissionTests(TestCase):
                 return taken
             self.assertEqual(at(100.), ['schedule', 'room', 'message'])
             self.assertEqual(at(101., room_key(known['tenant'], str(uuid4()))), [])
-            self.assertEqual(at(102., ROOM_DUE), ['room'])
+            self.assertEqual(at(102., ROOM_DUE), ['room', 'message'])
             self.assertEqual(at(102.5), [])
-            self.assertEqual(at(103.), ['room'])
+            self.assertEqual(at(103.), ['room', 'message'])
             self.assertEqual(at(104.), [])
             self.assertEqual(at(105.), ['schedule', 'room', 'message'])
         # Only the service loop calls it, and a test of this function alone cannot see that loop.

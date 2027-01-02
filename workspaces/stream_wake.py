@@ -23,7 +23,11 @@ import time
 CHANNEL = 'runtime_change'
 # Every stream reads once: a sender started and may have lost earlier notices.
 EVERY = 'every'
-NOTIFY = "SELECT pg_catalog.pg_notify('runtime_change', key) FROM unnest(%s::text[]) AS key"
+# The content service stored work that waits for its authority, such as a background job. This key goes to a
+# channel of the publisher, which then does its next maintenance pass now. It names no company and grants nothing.
+AUTHORITY_DUE = 'authority-due'
+NOTIFY = ("SELECT pg_catalog.pg_notify(CASE key WHEN 'authority-due' THEN 'authority_due' "
+          "ELSE 'runtime_change' END, key) FROM unnest(%s::text[]) AS key")
 KEY = re.compile('[0-9a-f]{32}')
 # A page that reconnects within this time learns whether its member changed while
 # it was away; the page itself counts a longer gap as a change.
@@ -62,8 +66,8 @@ def platform_key(topic):
     return _key('platform', topic)
 
 
-# The publisher published a room turn's authority, so a room turn can be due.
-# The key names no company, and the chat runtime reads ``room.due`` as before.
+# The publisher published the authority of a room turn, a background job or an agent message, so one can be due.
+# The key names no company, and the chat runtime reads its due lists as before.
 ROOM_DUE = _key('room-due')
 
 

@@ -641,10 +641,11 @@ class HostRouter:
             host.nudge()
 
     def due(self, owner):
-        """Flag the owner's host for its due schedules or room turns."""
+        """Flag the owner's host for its due work. This list already found some, so the host's own pause between two
+        checks does not hold it back."""
         host = self.hosts.get(owner.get('workspace')) if isinstance(owner, dict) else None
         if host is not None and host.owner.fields() == owner:
-            host.due_pending = True
+            host.due_pending, host.wake_checked = True, 0.0
             host.nudge()
 
 
@@ -1042,10 +1043,10 @@ ROOM_DUE_AGAIN_SECONDS = 1.0
 async def read_due_work(target, router, admit_owner, due, notices=None, *, now=None):
     """The runtime's due reads: all of them every ``DUE_SECONDS``, as the fallback.
 
-    A room-due notice from the publisher reads the due room turns at
-    once, and once more a second later, because the node can install the turn's
+    A notice from the publisher that it published the authority of a turn reads the due room turns, agent
+    messages and background jobs at once, and once more a second later, because the node can install that
     authority after the notice. A notice names no company and grants nothing: the
-    read is the same ``room.due``, and each host checks its owner. An application guard.
+    reads are those of the poll, and each host checks its owner. An application guard.
     """
     now = time.monotonic() if now is None else now
     noticed = notices is not None and bool(notices.take())
@@ -1057,6 +1058,7 @@ async def read_due_work(target, router, admit_owner, due, notices=None, *, now=N
     elif noticed or (due['again'] is not None and now >= due['again']):
         due['again'] = now + ROOM_DUE_AGAIN_SECONDS if noticed else None
         await admit_room_turns(target, router, admit_owner)
+        await admit_agent_messages(target, router, admit_owner)
 
 
 def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, targets, key,
@@ -1531,7 +1533,7 @@ def exercise_chat(*, experiment, owner, backend, store, adapter, model, source, 
         # One dispatch loop per owner: a turn is synchronous inside its tick,
         # and one owner's model round must not hold up another's preparation.
         tasks = [asyncio.create_task(dispatch(chat_host)) for chat_host in hosts]
-        # The publisher's room-due notice reads the due room turns before the next poll.
+        # The publisher's notice of a published turn authority reads the due work before the next poll.
         from workspaces.stream_wake import ROOM_DUE
         room_notices = wake_hub.follow((ROOM_DUE,)) if wake_hub is not None else None
         bound_edge_socket = None

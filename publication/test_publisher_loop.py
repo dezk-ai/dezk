@@ -41,8 +41,8 @@ class Wake:
             self.connected = False
             raise OSError('Disconnected')
         if self.notified:
-            self.notified = False
-            return True
+            notified, self.notified = self.notified, False
+            return notified
         self.clock.sleep(seconds)
         return False
 
@@ -107,6 +107,18 @@ class LoopTests(SimpleTestCase):
         self.assertEqual(self.published, [(('a', 'b'), False)])
         self.assertEqual(self.loop.pending, set())
         self.assertFalse(self.loop.read_requested)
+        # A notice of work that waits for its authority starts the next maintenance pass early.
+        self.clock.seconds = 0
+        wake = Wake(self.clock)
+        self.loop = self.make_loop(wake)
+        self.settle()
+        for seconds, expected in ((.3, 1), (3, 3.2)):  # A second after the last pass, or at the shortest wait.
+            self.clock.seconds, wake.notified = seconds, 'authority-due'
+            self.loop.wait()
+            self.loop.wait()
+            self.assertEqual(self.clock.seconds, expected)
+            self.loop.step()
+            self.assertEqual(self.loop.maintenance_at, self.clock.seconds + 5)
 
 
 class ReaderTests(TestCase):
@@ -283,6 +295,11 @@ class PostgresLoopTests(TransactionTestCase):
         edge.execute('LISTEN runtime_change')
         wake.heartbeat()
         self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=1)], ['control'])
+        # A content service's notice that work waits for its authority reaches the publisher only; other keys do not.
+        from workspaces.stream_wake import AUTHORITY_DUE, NOTIFY
+        edge.execute(NOTIFY, [['page', AUTHORITY_DUE, 'after']])
+        self.assertEqual(wake.wait(1), AUTHORITY_DUE)
+        self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=2)], ['page', 'after'])
         wake.connection.close()
         self.assertTrue(wake.connect())
 
