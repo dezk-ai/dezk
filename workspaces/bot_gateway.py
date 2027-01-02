@@ -244,8 +244,8 @@ class BotGateway:
             raise ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
         cleaned_voice = None
         if voice_status is not _ABSENT:
-            from .voice_tools import validate_voice_status
-            cleaned_voice = validate_voice_status(voice_status)
+            from .voice_tools import optional_voice_status
+            cleaned_voice = optional_voice_status(voice_status)
         identifier(conversation)
         identifier(request)
         bounded_text(text, 16384)

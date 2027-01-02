@@ -263,6 +263,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 return previous['message']
             turn = {'message': str(uuid4()), 'request': request['request'], 'text': request['text'], 'chunks': [], 'outcome': 'incomplete'}
             self.submitted_attachments, self.submitted_spoken = request.get('attachments'), request.get('spoken')
+            self.submitted_voice_status = request.get('voice_status')
             self.messages.append(turn)
             self.requests[request['request']] = turn
             return turn['message']
@@ -603,15 +604,19 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         turn = self.messages[-1]
         self.assertEqual(turn['text'], 'Read the plan.')
         self.assertEqual((self.submitted_attachments, self.submitted_spoken), ([record], True))
+        self.assertEqual(self.submitted_voice_status, sample_voice_status)
         # ADR 0305: the page marks a dictated message spoken, and only with true.
         for value in ('yes', False, None):
             self.assertEqual((await client.post('/chat/api/submit', json={
                 'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x', 'spoken': value},
                 headers=headers)).status, 404, value)
-        self.assertEqual((await client.post('/chat/api/submit', json={
-            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x',
+        # Invalid optional voice_status is dropped so telemetry never blocks chatting.
+        dropped = await client.post('/chat/api/submit', json={
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Still sent.',
             'voice_status': {**sample_voice_status, 'lastHeard': 'never'}},
-            headers=headers)).status, 404)
+            headers=headers)
+        self.assertEqual(dropped.status, 200)
+        self.assertIsNone(self.submitted_voice_status)
         # The spool holds ciphertext under a key the content service keeps, and
         # the sent file now lives with its turn (ADR 0141).
         sealed = (spool.root / self.owner['subject'] / record['id']).read_bytes()

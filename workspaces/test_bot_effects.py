@@ -4222,7 +4222,8 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             'preferences': {'interrupt': True, 'auto_send': False, 'send_delay_s': 0, 'pause_s': 0.7, 'idle_timeout_s': 30},
             'last_error': '',
         }
-        self.user('submit', conversation=self.context['conversation'], request=str(uuid4()),
+        queued_request = str(uuid4())
+        self.user('submit', conversation=self.context['conversation'], request=queued_request,
                   text='Future queued question', spoken=True, voice_status=voice_snapshot)
         # ADR 0305: the content service keeps the page's spoken mark with the member's message,
         # and keeps voice_status only ephemerally in memory (never in history).
@@ -4232,11 +4233,15 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         for value in (False, None):
             with self.assertRaises(ProviderDenied):
                 self.user('submit', conversation=self.context['conversation'], request=str(uuid4()), text='x', spoken=value)
+        from .voice_tools import VoiceStatusToolExecutor, validate_voice_status, voice_status_host_tools
         with self.assertRaises(ProviderDenied):
-            self.user('submit', conversation=self.context['conversation'], request=str(uuid4()),
-                      text='x', voice_status={**voice_snapshot, 'transcript': 'never'})
+            validate_voice_status({**voice_snapshot, 'transcript': 'never'})
+        with self.assertRaises(ProviderDenied):
+            validate_voice_status({**voice_snapshot, 'last_error': 'https://secret.example/x'})
+        # Invalid optional voice_status is dropped rather than rejecting the member's message.
+        self.user('submit', conversation=self.context['conversation'], request=queued_request,
+                  text='Future queued question', spoken=True, voice_status={**voice_snapshot, 'transcript': 'never'})
         grant = self.model.authorize(self.model)
-        from .voice_tools import VoiceStatusToolExecutor, voice_status_host_tools
         voice_out = json.loads(voice_status_host_tools(VoiceStatusToolExecutor(self.model.content))['voice.status']['execute'](
             grant, None, {'name': 'voice.status', 'arguments': {}}))
         self.assertIs(voice_out['available'], True)

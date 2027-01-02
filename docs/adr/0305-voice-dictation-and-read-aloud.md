@@ -367,7 +367,8 @@ Companies without a speech key can enable on-device browser dictation (`SpeechSe
   When local dictation starts or `/voice` mode opens, the page posts `local-stt-warmup` so TinyASR loads while the member speaks their first sentence.
 - A read-only host tool `voice.status` (application guard) returns the member's latest browser voice diagnostics (dictation engine, voice mode, browser capabilities, read-aloud, wake counters, noise gate, preferences, and `last_error`).
   Interactive `/chat/api/submit` requests attach a strictly validated closed snapshot (`<= 2 KiB`) that the content service holds only in bounded in-memory state per `(tenant, subject)`.
-  It carries no audio, transcripts, `lastHeard`, wake phrase text, keys, or URLs, is never persisted to disk, and is never injected into normal prompt tokens.
+  It carries no audio, transcripts, `lastHeard`, wake phrase text, keys, or URLs (`last_error` is mapped to a closed set of diagnostic error codes), is never persisted to disk, and is never injected into normal prompt tokens.
+  An invalid optional snapshot is dropped so it never blocks message submission.
 - Single-threaded TinyASR performance on Firefox and Safari remains to be checked in follow-up browser testing.
 - This amendment does not cover multilingual TinyASR language packs or bundling the model inside the desktop installer (tracked separately).
 

@@ -1962,8 +1962,12 @@ class _ChatApiHandler:
             return web.json_response({'steered': True, 'message': admitted, 'sequence': res['sequence']},
                                      headers=headers)
         if action == 'submit' and 'voice_status' in values:
-            from .voice_tools import validate_voice_status
-            values = {**values, 'voice_status': validate_voice_status(values['voice_status'])}
+            from .voice_tools import optional_voice_status
+            cleaned_voice = optional_voice_status(values['voice_status'])
+            if cleaned_voice is None:
+                values = {k: v for k, v in values.items() if k != 'voice_status'}
+            else:
+                values = {**values, 'voice_status': cleaned_voice}
         if action == 'submit' and 'attachments' in values:
             # ADR 0141: the identifiers become the member's own records, or nothing.
             if attachments is None:

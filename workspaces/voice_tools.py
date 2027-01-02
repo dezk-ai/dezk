@@ -19,7 +19,6 @@ from .errors import ProviderDenied
 TOOL_NAME = 'voice.status'
 STATUS_LIMIT = 2048
 RESULT_LIMIT = 4096
-MAX_ERROR_CHARS = 200
 ARGUMENT_REFUSAL = {
     'ran': False,
     'refused': 'tool-arguments-invalid',
@@ -53,6 +52,23 @@ _WAKE_ENGINES = frozenset({'none', 'hey_dezk', 'custom', 'asr'})
 _AUDIO_STATES = frozenset({'none', 'running', 'suspended', 'closed'})
 _NOISE_FILTERS = frozenset({'quiet', 'normal', 'noisy'})
 _MIC_STATES = frozenset({'quiet', 'noise', 'speech'})
+_ERROR_CODES = frozenset({
+    '',
+    'mic_blocked',
+    'mic_failed',
+    'dictation_disabled',
+    'dictation_local_reload',
+    'provider_auth',
+    'provider_unreachable',
+    'provider_timeout',
+    'provider_error',
+    'local_stt_unsupported',
+    'local_stt_timeout',
+    'local_stt_load_failed',
+    'local_stt_failed',
+    'wake_error',
+    'unknown',
+})
 
 DECLARATIONS = {
     TOOL_NAME: {
@@ -76,59 +92,56 @@ DECLARATIONS = {
 }
 
 
-def _reject():
-    raise ProviderDenied('Invalid voice status.')
-
-
 def _bool(value):
     if type(value) is not bool:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     return value
 
 
 def _nullable_bool(value):
     if value is not None and type(value) is not bool:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     return value
 
 
 def _int_range(value, low, high):
     if type(value) is not int or not low <= value <= high:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     return value
 
 
 def _float_range(value, low, high):
     if type(value) not in (int, float) or type(value) is bool:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     num = float(value)
     if not math.isfinite(num) or not low <= num <= high:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     return round(num, 4)
 
 
 def _enum(value, allowed):
     if type(value) is not str or value not in allowed:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     return value
 
 
 def _section(raw, keys):
     if type(raw) is not dict or set(raw) != keys:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     return raw
 
 
 def validate_voice_status(raw):
     """Validate and return a clean copy of the closed browser voice diagnostic snapshot."""
     if type(raw) is not dict or set(raw) != _TOP_KEYS:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
     try:
-        encoded = json.dumps(raw, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+        encoded = json.dumps(raw, sort_keys=True, separators=(',', ':'), allow_nan=False,
+                             ensure_ascii=False).encode('utf-8')
     except (TypeError, ValueError):
-        _reject()
+        raise ProviderDenied('Invalid voice status.') from None
     if len(encoded) > STATUS_LIMIT:
-        _reject()
+        raise ProviderDenied('Invalid voice status.')
 
     dictation = _section(raw['dictation'], _DICTATION_KEYS)
     browser = _section(raw['browser'], _BROWSER_KEYS)
@@ -136,9 +149,7 @@ def validate_voice_status(raw):
     wake = _section(raw['wake'], _WAKE_KEYS)
     noise = _section(raw['noise'], _NOISE_KEYS)
     prefs = _section(raw['preferences'], _PREFERENCE_KEYS)
-    last_error = raw['last_error']
-    if type(last_error) is not str or len(last_error) > MAX_ERROR_CHARS:
-        _reject()
+    last_error = _enum(raw['last_error'], _ERROR_CODES)
 
     cleaned = {
         'dictation': {
@@ -187,6 +198,14 @@ def validate_voice_status(raw):
         'last_error': last_error,
     }
     return cleaned
+
+
+def optional_voice_status(raw):
+    """Validate an optional submit snapshot, returning None instead of failing the member's message."""
+    try:
+        return validate_voice_status(raw)
+    except ProviderDenied:
+        return None
 
 
 class VoiceStatusToolExecutor:

@@ -13,6 +13,23 @@ import {voiceNoiseDiagnostics, wakeSessionDiagnostics} from './controller';
 import {getMicAudioSnapshot} from './mic-level';
 import {dictationSupported, getVoiceSnapshot, voiceGateOpenThreshold, voiceModeSupported} from './store';
 
+export type VoiceErrorCode =
+  | ''
+  | 'mic_blocked'
+  | 'mic_failed'
+  | 'dictation_disabled'
+  | 'dictation_local_reload'
+  | 'provider_auth'
+  | 'provider_unreachable'
+  | 'provider_timeout'
+  | 'provider_error'
+  | 'local_stt_unsupported'
+  | 'local_stt_timeout'
+  | 'local_stt_load_failed'
+  | 'local_stt_failed'
+  | 'wake_error'
+  | 'unknown';
+
 export type VoiceStatusSnapshot = {
   dictation: {enabled: boolean; engine: 'off' | 'local' | 'provider'; streaming: boolean};
   mode: 'off' | 'handsfree' | 'standby' | 'enrolling';
@@ -61,10 +78,8 @@ export type VoiceStatusSnapshot = {
     pause_s: number;
     idle_timeout_s: number;
   };
-  last_error: string;
+  last_error: VoiceErrorCode;
 };
-
-const MAX_ERROR_CHARS = 200;
 
 function clampFloat(value: number, low: number, high: number): number {
   if (!Number.isFinite(value)) return low;
@@ -81,8 +96,29 @@ function normalizeAudioState(raw: string | undefined): 'none' | 'running' | 'sus
   return 'none';
 }
 
-function normalizeError(raw: string | undefined): string {
-  return typeof raw === 'string' ? raw.trim().slice(0, MAX_ERROR_CHARS) : '';
+function classifyVoiceError(raw: string | undefined, fromWake = false): VoiceErrorCode {
+  if (typeof raw !== 'string') return '';
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return '';
+  if (lower.includes('microphone is blocked')) return 'mic_blocked';
+  if (lower.includes('could not start recording')) return 'mic_failed';
+  if (lower.includes('dictation is off')) return 'dictation_disabled';
+  if (lower.includes('reload dezk')) return 'dictation_local_reload';
+  if (lower.includes('refused') || lower.includes('key') || lower.includes('401') || lower.includes('403') || lower.includes('424')) {
+    return 'provider_auth';
+  }
+  if (lower.includes('timed out') || lower.includes('too long')) {
+    return lower.includes('local') ? 'local_stt_timeout' : 'provider_timeout';
+  }
+  if (lower.includes('not supported') || lower.includes('cannot decode')) return 'local_stt_unsupported';
+  if (lower.includes('could not load') || lower.includes('unpack')) return 'local_stt_load_failed';
+  if (lower.includes('local dictation') || lower.includes('local speech')) return 'local_stt_failed';
+  if (lower.includes('unreachable') || lower.includes('network') || lower.includes('failed to fetch')) {
+    return 'provider_unreachable';
+  }
+  if (fromWake) return 'wake_error';
+  if (lower.includes('dictation') || lower.includes('speech')) return 'provider_error';
+  return 'unknown';
 }
 
 /** Collect a closed, ephemeral browser voice diagnostic snapshot for `/chat/api/submit`. */
@@ -107,7 +143,12 @@ export function collectVoiceStatus(): VoiceStatusSnapshot | undefined {
       : 'none';
     const micState = getMicAudioSnapshot().state;
     const normalizedMic: 'quiet' | 'noise' | 'speech' = micState === 'noise' || micState === 'speech' ? micState : 'quiet';
-    const error = normalizeError(snap.lastError || wakeDiag?.lastError || (snap.ui.phase === 'notice' && snap.ui.error ? snap.ui.text : ''));
+    const noticeError = snap.ui.phase === 'notice' && snap.ui.error ? snap.ui.text : '';
+    const error = snap.lastError
+      ? classifyVoiceError(snap.lastError, false)
+      : wakeDiag?.lastError
+        ? classifyVoiceError(wakeDiag.lastError, true)
+        : classifyVoiceError(noticeError, false);
     const trained = snap.enabled && snap.wakeAllowed ? clampInt(wakeTemplateCount(wakePhrase()), 0, 100) : 0;
     const browserVoices = offeredVoices();
     return {
