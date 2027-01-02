@@ -1249,6 +1249,8 @@ class LiveModelFixture:
                   # Retained platform history stays host-owned and is searched
                   # under this run's owner and bot, including after context reset.
                   'host_conversation_history_tools': not self.local_tools,
+                  # ADR 0305: ephemeral browser voice diagnostics for the run's owner.
+                  'host_voice_status_tools': not self.local_tools,
                   # ADR 0259: the host runs the web tools under the company's search provider.
                   'guest_web_search': (self.guest_web_search(binding)
                                        if getattr(self, 'guest_web_search', None) is not None

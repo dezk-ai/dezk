@@ -25,6 +25,7 @@ export type WorkerOut =
   | {type: 'wake-enroll-result'; sessionId?: number; requestId?: number; ok: boolean; template?: number[]; reason?: string}
   | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; aborted?: boolean; error?: string}
   | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean}
+  | {type: 'local-stt-ready'; ready: boolean}
   | {type: 'local-stt-result'; requestId: number; text: string; error?: string};
 
 export type WorkerHandle = {
@@ -117,6 +118,8 @@ function extendWakeLoadTimer(loaded: number) {
 
 export function nextVadSessionId(): number { return ++nextSessionId; }
 export function isWakeModelLoaded(): boolean { return sharedWorker?.asrReady === true; }
+export function isLocalSttLoaded(): boolean { return sharedWorker?.asrReady === true; }
+export function isVadWorkerActive(): boolean { return sharedWorker !== null; }
 export function vadWorkletUrl(): string { return chatAsset(__VAD_WORKLET__); }
 export function vadDirUrl(): string { return new URL('/static/tenancy/chat-assets/' + __VAD_DIR__, window.location.href).href; }
 export function vadFileHashes(): Record<string, string> {
@@ -296,7 +299,13 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
         done(msg.neural);
         return;
       }
+      if (msg.type === 'local-stt-ready') {
+        handle.asrReady = msg.ready === true;
+        handle.onMessage?.(msg);
+        return;
+      }
       if (msg.type === 'local-stt-result') {
+        if (!msg.error) handle.asrReady = true;
         const entry = pendingLocalStt.get(msg.requestId);
         if (entry) {
           pendingLocalStt.delete(msg.requestId);
@@ -329,6 +338,22 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
   });
   sharedWorker = handle;
   return handle;
+}
+
+/* Warm up TinyASR in the shared worker while the user starts speaking or enters /voice mode. */
+export function warmLocalStt(): void {
+  const handle = ensureVadWorker();
+  if (!handle || handle.asrReady) return;
+  void handle.ready.then(ready => {
+    if (ready === null || sharedWorker !== handle || handle.asrReady) return;
+    try {
+      handle.worker.postMessage({
+        type: 'local-stt-warmup',
+        baseUrl: vadDirUrl(),
+        fileHashes: vadFileHashes(),
+      });
+    } catch { /* ignore */ }
+  });
 }
 
 /* Transcribe 16 kHz mono Float32 PCM using the lazy TinyASR English WASM engine in the shared worker. */

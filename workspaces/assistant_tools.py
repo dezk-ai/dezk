@@ -43,6 +43,7 @@ from .assistant_contract import (ADMIN, HELD_ANSWER, HELD_RESULT, TIMEOUT_RESULT
                                  registered)
 from .attached_skill_tools import DECLARATIONS as ATTACHED_SKILL_DECLARATIONS
 from .conversation_history_tools import DECLARATIONS as CONVERSATION_HISTORY_DECLARATIONS
+from .voice_tools import DECLARATIONS as VOICE_STATUS_DECLARATIONS
 from .edition import EditionRefused
 from .errors import ProviderDenied
 
@@ -64,7 +65,7 @@ READ_ONLY_GUEST_TOOLS = frozenset({'read_file', 'search_files', 'skills_list', '
 # The names come from the tool modules, so they are the names that the broker looks
 # up in its host tool table. The history search and read skip a conversation that a held
 # read closed (``conversation.search`` in workspaces/bot_effects.py).
-SHARED_HOST_TOOLS = frozenset({*ATTACHED_SKILL_DECLARATIONS, *CONVERSATION_HISTORY_DECLARATIONS})
+SHARED_HOST_TOOLS = frozenset({*ATTACHED_SKILL_DECLARATIONS, *CONVERSATION_HISTORY_DECLARATIONS, *VOICE_STATUS_DECLARATIONS})
 
 
 def local_tools():

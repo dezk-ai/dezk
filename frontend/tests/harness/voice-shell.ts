@@ -239,6 +239,11 @@ export async function installFakeWakeWorker(page: Page, {deferWorkerReady = fals
           }
           return;
         }
+        if (msg.type === 'local-stt-warmup') {
+          w.vadMessages.push('local-stt-warmup');
+          queueMicrotask(() => this.onmessage?.({data: {type: 'local-stt-ready', ready: true}}));
+          return;
+        }
         if (msg.type === 'local-stt-transcribe') {
           w.localSttCalls = w.localSttCalls || [];
           w.localSttCalls.push({requestId: msg.requestId, samples: msg.pcm?.length || 0, fileHashes: msg.fileHashes});

@@ -181,6 +181,12 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
   await expect(input).toHaveValue('Check GitLab issue 1999');
   expect(posts).toHaveLength(3);
   expect(await page.evaluate(() => (window as any).localSttCalls?.length || 0)).toBe(1);
+  // Warmup starts as soon as recording begins so the first local dictation does not wait after stop.
+  const msgOrder = await page.evaluate(() => (window as any).vadMessages as string[]);
+  const warmIdx = msgOrder.indexOf('local-stt-warmup');
+  const sttIdx = msgOrder.indexOf('local-stt-transcribe');
+  expect(warmIdx).toBeGreaterThanOrEqual(0);
+  expect(sttIdx).toBeGreaterThan(warmIdx);
   await page.evaluate(() => {
     const w = window as any;
     if (w.AudioContext && w.__origDecodeAudioData) {

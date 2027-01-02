@@ -13,6 +13,8 @@ import logging as logging
 import os
 import sqlite3 as sqlite3
 import threading
+from collections import OrderedDict
+import copy
 import time
 from types import MappingProxyType
 from uuid import uuid4 as uuid4
@@ -200,6 +202,7 @@ class ConversationService(
         if publisher_uid == caller_uid or role not in self.ROLES:
             raise ProviderDenied('Distinct supported service roles required.')
         self.shown_reads_lock, self.shown_reads = threading.Lock(), {}
+        self._voice_status_lock, self._voice_status = threading.Lock(), OrderedDict()
         self.consumer, self.publisher_uid, self.caller_uid = consumer, publisher_uid, caller_uid
         # ADR 0097: the notifier's uid reads finished turns by cursor and nothing else.
         if alerts_uid is not None and (type(alerts_uid) is not int or alerts_uid in (publisher_uid, caller_uid)):
@@ -353,6 +356,29 @@ class ConversationService(
             return None
         self.tenant_store(owner['tenant'])
         return content, ConversationAccess(self.consumer, content, custody, keys, self.key_windows)
+
+    VOICE_STATUS_MAX_ENTRIES = 1024
+
+    def record_voice_status(self, owner, status):
+        """Keep the latest ephemeral browser voice diagnostic snapshot in memory per owner."""
+        from .voice_tools import validate_voice_status
+        cleaned = validate_voice_status(status)
+        key = (owner['tenant'], owner['subject'])
+        entry = {'available': True, 'recorded_at': int(time.time()), 'status': cleaned}
+        with self._voice_status_lock:
+            self._voice_status[key] = entry
+            self._voice_status.move_to_end(key)
+            while len(self._voice_status) > self.VOICE_STATUS_MAX_ENTRIES:
+                self._voice_status.popitem(last=False)
+
+    def read_voice_status(self, owner):
+        """Return the owner's latest in-memory browser voice diagnostic snapshot, or absent."""
+        key = (owner['tenant'], owner['subject'])
+        with self._voice_status_lock:
+            entry = self._voice_status.get(key)
+            if entry is None:
+                return {'available': False, 'reason': 'No recent browser voice snapshot is available for this session.'}
+            return copy.deepcopy(entry)
 
     def version(self, owner, conversation):
         with self.versions_lock:

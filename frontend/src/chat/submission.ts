@@ -1,6 +1,7 @@
 /* Turn rendering, run cancellation, attachment uploads, and composer message submission. */
 import {upload, type ClientError} from '../client';
 import type {RunningTurn} from '../composer';
+import {collectVoiceStatus} from '../dictation/status-snapshot';
 import {runningOf, type Turn} from '../history';
 import {replyText, resumeSteeredReply} from '../read-aloud';
 import {closeRecap} from '../recap';
@@ -226,12 +227,14 @@ export function createSubmissionController(ctx: ChatContext) {
         && (stored.text === text
           || (state.conversation === initialConversation && initialDraft !== undefined && stored.text === initialDraft));
       const request = !hasFiles && matchesDraft ? stored.request! : crypto.randomUUID();
+      const voiceStatus = collectVoiceStatus();
       state.pending = {
         conversation: state.conversation,
         request,
         text,
         ...(attachments?.length ? {attachments} : {}),
         ...(spoken ? {spoken: true as const} : {}),
+        ...(voiceStatus ? {voice_status: voiceStatus} : {}),
       };
     }
     const submission = state.pending;

@@ -238,10 +238,14 @@ class BotGateway:
         identifier(conversation)
         return self.content({'action': 'turn_bot', 'cookie': cookie, 'conversation': conversation})
 
-    def submit(self, cookie, conversation, request, text, attachments=None, spoken=_ABSENT):
+    def submit(self, cookie, conversation, request, text, attachments=None, spoken=_ABSENT, voice_status=_ABSENT):
         _session(cookie)
         if spoken is not _ABSENT and spoken is not True:
             raise ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
+        cleaned_voice = None
+        if voice_status is not _ABSENT:
+            from .voice_tools import optional_voice_status
+            cleaned_voice = optional_voice_status(voice_status)
         identifier(conversation)
         identifier(request)
         bounded_text(text, 16384)
@@ -260,7 +264,8 @@ class BotGateway:
         message = self.content({'action': 'submit', 'cookie': cookie, 'conversation': conversation,
                                 'request': request, 'text': text,
                                 **({'attachments': attachments} if attachments else {}),
-                                **({'spoken': True} if spoken is True else {})})
+                                **({'spoken': True} if spoken is True else {}),
+                                **({'voice_status': cleaned_voice} if cleaned_voice is not None else {})})
         claim = self.dispatch(cookie, conversation, message, bot_version=answer['bot_version'])
         if not isinstance(claim, dict) or set(claim) != {'run', 'generation', 'message'}:
             raise ProviderDenied('Bot dispatch admission unavailable.')

@@ -8,7 +8,7 @@ import {
   noiseFilterLevel, primeSpeech, readAloudOffered, sendsDictation, setModeReading, setSendsDictation,
   setWakeWordEnabled, wakePhrase, wakeWordEnabled, type NoiseFilterLevel,
 } from '../read-aloud';
-import {terminateVadWorker} from '../vad-worker-client';
+import {terminateVadWorker, warmLocalStt} from '../vad-worker-client';
 import {type WakeEnrollSession, startWakeEnrollment, wakeWordSupported} from '../voice-wake';
 import {WAKE_PHRASE} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES} from '../wake-templates';
@@ -94,6 +94,7 @@ let snapshot: VoiceSnapshot = {
   wake: EMPTY_WAKE_LOAD,
   enrollStatus: '',
   ended: '',
+  lastError: '',
 };
 
 let activeEnrollSession: WakeEnrollSession | null = null;
@@ -145,6 +146,13 @@ export function resetWakeLoadState() {
 
 export function setEnrollStatus(text: string) {
   updateVoiceSnapshot(prev => prev.enrollStatus === text ? prev : {...prev, enrollStatus: text});
+}
+
+const MAX_LAST_ERROR_CHARS = 200;
+
+export function setLastVoiceError(message: string) {
+  const clean = message.trim().slice(0, MAX_LAST_ERROR_CHARS);
+  updateVoiceSnapshot(prev => prev.lastError === clean ? prev : {...prev, lastError: clean});
 }
 
 function clearEndedTimer() {
@@ -332,6 +340,7 @@ export function setVoiceMode(on: boolean, why = '') {
   }
   const returnToWake = on ? snapshot.mode === 'standby' : false;
   const ended = on ? '' : why;
+  if (on && snapshot.engine === 'local') warmLocalStt();
   updateVoiceSnapshot(prev => ({
     ...prev,
     mode: on ? 'handsfree' : 'off',

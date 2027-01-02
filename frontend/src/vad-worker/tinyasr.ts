@@ -1,5 +1,6 @@
 /* Lazy-loaded single-threaded TinyASR English v11 WebAssembly engine (ADR 0305 amendment).
  * Reuses the existing same-origin silero_vad_v5.onnx and needs no COOP/COEP headers. */
+import {supportsRelaxedSimd} from '../wasm-simd';
 import {type AssetLoader, fetchBytesWithStallTimeout} from './asset-loader';
 import {assetUrl} from './types';
 
@@ -31,6 +32,18 @@ export interface TinyAsrState {
 const utf8Decoder = new TextDecoder('utf-8');
 const utf8Encoder = new TextEncoder();
 const PUSH_CHUNK_SAMPLES = 80000;
+const ASYNC_CHUNK_SAMPLES = 16000;
+
+export {supportsRelaxedSimd};
+
+/** Return the TinyASR WASM filename matching this runtime's relaxed-SIMD support. */
+export function preferredTinyAsrWasm(): 'tinyasr-relaxed.wasm' | 'tinyasr.wasm' {
+  return supportsRelaxedSimd() ? 'tinyasr-relaxed.wasm' : 'tinyasr.wasm';
+}
+
+function yieldToTaskQueue(): Promise<void> {
+  return new Promise(resolve => { setTimeout(resolve, 0); });
+}
 
 /** Create initial uninitialized TinyASR engine state. */
 export function createTinyAsrState(): TinyAsrState {
@@ -86,11 +99,13 @@ export async function initTinyAsr(
       ? loader.take(url, name, signal)
       : fetchBytesWithStallTimeout(url(name), 0, undefined, signal));
     const wasmPromise = (async () => {
-      try {
-        const relaxed = await takeBytes('tinyasr-relaxed.wasm');
-        if (WebAssembly.validate(relaxed as BufferSource)) return relaxed;
-      } catch {
-        /* fall back to standard SIMD build */
+      if (preferredTinyAsrWasm() === 'tinyasr-relaxed.wasm') {
+        try {
+          const relaxed = await takeBytes('tinyasr-relaxed.wasm');
+          if (WebAssembly.validate(relaxed as BufferSource)) return relaxed;
+        } catch {
+          /* fall back to standard SIMD build */
+        }
       }
       return await takeBytes('tinyasr.wasm');
     })();
@@ -190,6 +205,66 @@ export function transcribePcmWithTinyAsr(state: TinyAsrState, pcm: Float32Array,
     }
     ex.tinyasr_file_finish(filePtr);
     drain();
+  } finally {
+    ex.tinyasr_file_free(filePtr);
+  }
+  return joinWords(words);
+}
+
+export type AsyncTinyAsrOptions = {
+  chunkSamples?: number;
+  shouldAbort?: () => boolean;
+  onYield?: () => Promise<void> | void;
+};
+
+/** Transcribe 16 kHz mono Float32 PCM incrementally, yielding to the worker task queue between chunks
+ * and after finish so incoming audio frames and cancel messages can run before a result is accepted. */
+export async function transcribePcmWithTinyAsrAsync(
+  state: TinyAsrState,
+  pcm: Float32Array,
+  lang = 'en-US',
+  opts: AsyncTinyAsrOptions = {},
+): Promise<string> {
+  const ex = state.exports;
+  if (!ex || !state.modelPtr) throw new Error('Local speech model is not loaded.');
+  const chunkSamples = Math.max(1600, opts.chunkSamples ?? ASYNC_CHUNK_SAMPLES);
+  const langAlloc = allocBytes(ex, utf8Encoder.encode(`${lang}\0`));
+  const errPtr = ex.tinyasr_alloc(512);
+  new Uint8Array(ex.memory.buffer)[errPtr] = 0;
+  const filePtr = ex.tinyasr_file_new(state.modelPtr, langAlloc[0], 0, errPtr, 512);
+  const errText = readCString(new Uint8Array(ex.memory.buffer), errPtr);
+  freeBytes(ex, langAlloc);
+  ex.tinyasr_dealloc(errPtr, 512);
+  if (!filePtr) throw new Error(errText || 'Could not start local transcription.');
+  const words: TinyAsrWord[] = [];
+  const drain = () => {
+    for (let resPtr; (resPtr = ex.tinyasr_file_next(filePtr));) {
+      const parsed = JSON.parse(readCString(new Uint8Array(ex.memory.buffer), resPtr)) as unknown;
+      if (Array.isArray(parsed)) words.push(...(parsed as TinyAsrWord[]));
+    }
+  };
+  try {
+    for (let off = 0; off < pcm.length; off += chunkSamples) {
+      if (opts.shouldAbort?.()) return '';
+      const chunk = pcm.subarray(off, Math.min(off + chunkSamples, pcm.length));
+      const pcmPtr = ex.tinyasr_alloc(chunk.length * 4);
+      new Float32Array(ex.memory.buffer, pcmPtr, chunk.length).set(chunk);
+      try {
+        ex.tinyasr_file_push(filePtr, pcmPtr, chunk.length);
+      } finally {
+        ex.tinyasr_dealloc(pcmPtr, chunk.length * 4);
+      }
+      drain();
+      await yieldToTaskQueue();
+      await opts.onYield?.();
+      if (opts.shouldAbort?.()) return '';
+    }
+    if (opts.shouldAbort?.()) return '';
+    ex.tinyasr_file_finish(filePtr);
+    drain();
+    await yieldToTaskQueue();
+    await opts.onYield?.();
+    if (opts.shouldAbort?.()) return '';
   } finally {
     ex.tinyasr_file_free(filePtr);
   }

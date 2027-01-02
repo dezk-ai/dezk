@@ -4202,15 +4202,55 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
             self.assertEqual(len(self.custody_resolves) - before, 1)
 
     def test_agent_context_and_append_use_only_the_host_bound_run(self):
-        self.user('submit', conversation=self.context['conversation'], request=str(uuid4()),
-                  text='Future queued question', spoken=True)
-        # ADR 0305: the content service keeps the page's spoken mark with the member's message.
-        self.assertEqual([turn.get('spoken') for turn in self.user('history', conversation=self.context['conversation'])],
-                         [None, True])
+        voice_snapshot = {
+            'dictation': {'enabled': True, 'engine': 'local', 'streaming': False},
+            'mode': 'handsfree', 'phase': 'idle',
+            'browser': {
+                'dictation_supported': True, 'voice_mode_supported': True, 'barge_in_supported': True,
+                'wake_supported': True, 'wasm_relaxed_simd': True, 'worker_active': True, 'local_stt_ready': True,
+            },
+            'read_aloud': {'offered': True, 'source': 'browser', 'auto_read': True, 'rate': 1.0, 'browser_voice_count': 2},
+            'wake': {
+                'allowed': True, 'active': False, 'engine': 'none', 'trained_samples': 0,
+                'audio_state': 'none', 'frames': 0, 'max_prob': 0.0, 'last_score': 0.0,
+                'loading': False, 'suspended': False,
+            },
+            'noise': {
+                'filter': 'normal', 'ambient_floor': 0.01, 'trigger': 0.035, 'mic_state': 'quiet',
+                'echo_cancellation': True, 'noise_suppression': True, 'auto_gain': None,
+            },
+            'preferences': {'interrupt': True, 'auto_send': False, 'send_delay_s': 0, 'pause_s': 0.7, 'idle_timeout_s': 30},
+            'last_error': '',
+        }
+        queued_request = str(uuid4())
+        self.user('submit', conversation=self.context['conversation'], request=queued_request,
+                  text='Future queued question', spoken=True, voice_status=voice_snapshot)
+        # ADR 0305: the content service keeps the page's spoken mark with the member's message,
+        # and keeps voice_status only ephemerally in memory (never in history).
+        history = self.user('history', conversation=self.context['conversation'])
+        self.assertEqual([turn.get('spoken') for turn in history], [None, True])
+        self.assertFalse(any('voice_status' in turn for turn in history))
         for value in (False, None):
             with self.assertRaises(ProviderDenied):
                 self.user('submit', conversation=self.context['conversation'], request=str(uuid4()), text='x', spoken=value)
+        from .voice_tools import VoiceStatusToolExecutor, validate_voice_status, voice_status_host_tools
+        with self.assertRaises(ProviderDenied):
+            validate_voice_status({**voice_snapshot, 'transcript': 'never'})
+        with self.assertRaises(ProviderDenied):
+            validate_voice_status({**voice_snapshot, 'last_error': 'https://secret.example/x'})
+        # Invalid optional voice_status is dropped rather than rejecting the member's message.
+        self.user('submit', conversation=self.context['conversation'], request=queued_request,
+                  text='Future queued question', spoken=True, voice_status={**voice_snapshot, 'transcript': 'never'})
         grant = self.model.authorize(self.model)
+        voice_out = json.loads(voice_status_host_tools(VoiceStatusToolExecutor(self.model.content))['voice.status']['execute'](
+            grant, None, {'name': 'voice.status', 'arguments': {}}))
+        self.assertIs(voice_out['available'], True)
+        self.assertEqual(voice_out['status'], voice_snapshot)
+        self.assertEqual(self.services['content'].content.read_voice_status({'tenant': self.owner['tenant'], 'subject': str(uuid4())}),
+                         {'available': False, 'reason': 'No recent browser voice snapshot is available for this session.'})
+        bad_arg = json.loads(voice_status_host_tools(VoiceStatusToolExecutor(self.model.content))['voice.status']['execute'](
+            grant, None, {'name': 'voice.status', 'arguments': {'extra': 1}}))
+        self.assertIs(bad_arg['ran'], False)
         # One agent context reads the turn's records once and the notes flag once.
         from unittest.mock import patch as watch
         from .conversations import ConversationStore

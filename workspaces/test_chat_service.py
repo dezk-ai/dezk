@@ -266,6 +266,7 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
                 return previous['message']
             turn = {'message': str(uuid4()), 'request': request['request'], 'text': request['text'], 'chunks': [], 'outcome': 'incomplete'}
             self.submitted_attachments, self.submitted_spoken = request.get('attachments'), request.get('spoken')
+            self.submitted_voice_status = request.get('voice_status')
             self.messages.append(turn)
             self.requests[request['request']] = turn
             return turn['message']
@@ -579,18 +580,46 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         # The edge without a spool offers no upload.
         self.assertEqual((await self.client.post('/chat/attachments', data=b'x', headers={
             **headers, 'X-Attachment-Name': 'a.txt'})).status, 404)
+        sample_voice_status = {
+            'dictation': {'enabled': True, 'engine': 'local', 'streaming': False},
+            'mode': 'off', 'phase': 'idle',
+            'browser': {
+                'dictation_supported': True, 'voice_mode_supported': True, 'barge_in_supported': True,
+                'wake_supported': True, 'wasm_relaxed_simd': True, 'worker_active': False, 'local_stt_ready': False,
+            },
+            'read_aloud': {'offered': True, 'source': 'browser', 'auto_read': False, 'rate': 1.0, 'browser_voice_count': 0},
+            'wake': {
+                'allowed': True, 'active': False, 'engine': 'none', 'trained_samples': 0,
+                'audio_state': 'none', 'frames': 0, 'max_prob': 0.0, 'last_score': 0.0,
+                'loading': False, 'suspended': False,
+            },
+            'noise': {
+                'filter': 'normal', 'ambient_floor': 0.0, 'trigger': 0.035, 'mic_state': 'quiet',
+                'echo_cancellation': None, 'noise_suppression': None, 'auto_gain': None,
+            },
+            'preferences': {'interrupt': True, 'auto_send': False, 'send_delay_s': 0, 'pause_s': 0.7, 'idle_timeout_s': 30},
+            'last_error': '',
+        }
         submitted = await client.post('/chat/api/submit', json={
             'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Read the plan.',
-            'attachments': [record['id']], 'spoken': True}, headers=headers)
+            'attachments': [record['id']], 'spoken': True, 'voice_status': sample_voice_status}, headers=headers)
         self.assertEqual(submitted.status, 200)
         turn = self.messages[-1]
         self.assertEqual(turn['text'], 'Read the plan.')
         self.assertEqual((self.submitted_attachments, self.submitted_spoken), ([record], True))
+        self.assertEqual(self.submitted_voice_status, sample_voice_status)
         # ADR 0305: the page marks a dictated message spoken, and only with true.
         for value in ('yes', False, None):
             self.assertEqual((await client.post('/chat/api/submit', json={
                 'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x', 'spoken': value},
                 headers=headers)).status, 404, value)
+        # Invalid optional voice_status is dropped so telemetry never blocks chatting.
+        dropped = await client.post('/chat/api/submit', json={
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Still sent.',
+            'voice_status': {**sample_voice_status, 'lastHeard': 'never'}},
+            headers=headers)
+        self.assertEqual(dropped.status, 200)
+        self.assertIsNone(self.submitted_voice_status)
         # The spool holds ciphertext under a key the content service keeps, and
         # the sent file now lives with its turn (ADR 0141).
         sealed = (spool.root / self.owner['subject'] / record['id']).read_bytes()

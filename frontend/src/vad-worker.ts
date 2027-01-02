@@ -11,7 +11,10 @@ import {
 } from './vad-worker/buffers';
 import {configureOww, createOwwState, initOwwModels, resetOwwState, runEnrollExtract as extractOwwTemplate, runOwwStep} from './vad-worker/oww';
 import {createSileroState, initSilero, resetSilero, scoreSileroFrame} from './vad-worker/silero';
-import {concatFrames, createTinyAsrState, initTinyAsr, isTinyAsrReady, transcribePcmWithTinyAsr} from './vad-worker/tinyasr';
+import {
+  concatFrames, createTinyAsrState, initTinyAsr, isTinyAsrReady,
+  preferredTinyAsrWasm, transcribePcmWithTinyAsr, transcribePcmWithTinyAsrAsync,
+} from './vad-worker/tinyasr';
 import {
   CAPTURE_FALLBACK_RMS, CAPTURE_SPEECH_PROB, FRAME_DRAIN_SLICE, type IncomingMessage, MAX_PENDING_FRAMES,
   PREVIEW_MAX_FRAMES, type StoredFrame,
@@ -40,7 +43,7 @@ function preloadFilesForInit(preload?: {needOww?: boolean; needHeyDezk?: boolean
     if (preload.needHeyDezk !== false) files.push('hey_dezk.onnx');
   }
   if (preload?.needAsr) {
-    files.push('tinyasr-relaxed.wasm', 'tinyasr-en.tzf.gz');
+    files.push(preferredTinyAsrWasm(), 'tinyasr-en.tzf.gz');
   }
   return files;
 }
@@ -74,7 +77,7 @@ async function initWakeModels(
       if (wantHeyDezk && !hasHeyDezk) missingNames.push('hey_dezk.onnx');
     }
     if (wantAsr && !hasAsr) {
-      missingNames.push('tinyasr-relaxed.wasm', 'tinyasr-en.tzf.gz');
+      missingNames.push(preferredTinyAsrWasm(), 'tinyasr-en.tzf.gz');
     }
     if (missingNames.length) assetLoader.preload(url, missingNames);
     const owwTask = wantOww
@@ -193,8 +196,10 @@ async function runWakeCheck(reqSessionId: number, requestId: number, checkEpoch:
   }
   let error = '';
   let text = '';
+  const shouldAbort = () => reqSessionId !== silero.sessionId || checkEpoch !== buffers.captureEpoch;
+  const onYield = async () => { if (!shouldAbort()) await drainPendingFrames(checkEpoch, FRAME_DRAIN_SLICE); };
   try {
-    text = transcribePcmWithTinyAsr(tinyasr, concatFrames(snapshot.frames), 'en-US');
+    text = await transcribePcmWithTinyAsrAsync(tinyasr, concatFrames(snapshot.frames), 'en-US', {shouldAbort, onYield});
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }
@@ -235,9 +240,14 @@ async function runCapturePreview(reqSessionId: number, requestId: number, reqEpo
     return;
   }
   const tail = buffers.captured.length > PREVIEW_MAX_FRAMES ? buffers.captured.slice(-PREVIEW_MAX_FRAMES) : buffers.captured.slice();
+  const shouldAbort = () => reqEpoch !== buffers.captureEpoch || reqSessionId !== silero.sessionId || !buffers.capturing || (forPause && speechResumed);
+  const onYield = async () => {
+    if (reqEpoch !== buffers.captureEpoch || reqSessionId !== silero.sessionId) return;
+    if (await drainPendingFrames(reqEpoch)) speechResumed = true;
+  };
   let text = '';
   try {
-    text = transcribePcmWithTinyAsr(tinyasr, concatFrames(tail), 'en-US');
+    text = await transcribePcmWithTinyAsrAsync(tinyasr, concatFrames(tail), 'en-US', {shouldAbort, onYield});
   } catch {
     text = '';
   }
@@ -351,10 +361,22 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       });
       return;
     }
+    case 'local-stt-warmup': {
+      queue = queue.then(async () => {
+        try {
+          await initTinyAsr(tinyasr, message.baseUrl, message.fileHashes, assetLoader);
+          self.postMessage({type: 'local-stt-ready', ready: isTinyAsrReady(tinyasr)});
+        } catch {
+          self.postMessage({type: 'local-stt-ready', ready: isTinyAsrReady(tinyasr)});
+        }
+      });
+      return;
+    }
     case 'local-stt-transcribe': {
       queue = queue.then(async () => {
         try {
           await initTinyAsr(tinyasr, message.baseUrl, message.fileHashes, assetLoader);
+          self.postMessage({type: 'local-stt-ready', ready: isTinyAsrReady(tinyasr)});
           const text = transcribePcmWithTinyAsr(tinyasr, message.pcm, message.lang || 'en-US');
           self.postMessage({type: 'local-stt-result', requestId: message.requestId, text});
         } catch (err) {

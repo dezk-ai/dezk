@@ -3,12 +3,12 @@ import {holdReading, noSpeechSeconds, stopReading} from '../read-aloud';
 import {EARLY_PAUSE_MS, looksCompleteUtterance} from '../speech-endpoint';
 import {startSpeechStream, streamingDictationEnabled} from '../speech-stream';
 import {showToast} from '../toast';
-import {bargeInSupported} from '../vad-worker-client';
+import {bargeInSupported, warmLocalStt} from '../vad-worker-client';
 import {attachCaptureWorklet, attachVoiceMeter} from './audio-meter';
 import {readMicProcessingSettings, resetMicLevel} from './mic-level';
 import {
   MAX_SECONDS, MIN_SECONDS, TYPES,
-  clearDictationNotice, formatDuration, getVoiceSnapshot, returnToWakeStandby, setVoiceMode,
+  clearDictationNotice, formatDuration, getVoiceSnapshot, returnToWakeStandby, setLastVoiceError, setVoiceMode,
 } from './store';
 import type {CaptureSession, RecorderHandle, RecordingRuntime} from './types';
 
@@ -33,6 +33,7 @@ export async function startRecordingSession(params: {
     runtime.setHeld(false);
     if (!auto) holdReading(false);
     const text = 'The microphone is blocked. Allow it in your browser settings, or type your message.';
+    setLastVoiceError(text);
     runtime.setUi({phase: 'idle'});
     showToast(text, {tone: 'error', dedupeKey: 'dictation'});
     if (auto) setVoiceMode(false);
@@ -52,6 +53,9 @@ export async function startRecordingSession(params: {
     return;
   }
   runtime.setMicProcessing?.(readMicProcessingSettings(stream));
+  // Start warming TinyASR while the member speaks their first sentence so the first local
+  // dictation in a new chat does not wait for the full model load after recording stops.
+  if (latest.engine === 'local') warmLocalStt();
 
   // Voice mode measures the level before it records; without a meter it closes the microphone and ends.
   // Manual dictation only opens an AudioContext when streaming dictation is offered by the company.
@@ -92,6 +96,7 @@ export async function startRecordingSession(params: {
     runtime.setRecorder(null);
     runtime.setHeld(false);
     const text = 'The microphone could not start recording. Try again, or type your message.';
+    setLastVoiceError(text);
     if (auto) {
       runtime.setUi({phase: 'idle'});
       setVoiceMode(false, 'Voice mode is off: ' + text.charAt(0).toLowerCase() + text.slice(1));

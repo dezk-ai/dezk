@@ -26,7 +26,7 @@ import {startRecordingSession} from './recording';
 import {
   MAX_NOISE_FLOOR, MAX_SECONDS, clearDictationNotice, commandShaped, dictationSupported,
   getVoiceSnapshot, registerTransitionHook, resetWakeLoadState, returnToWakeStandby,
-  setUiPhase, setVoiceMode, setWakeLoadState, setWakeStandby, shouldReturnToWakeStandby,
+  setLastVoiceError, setUiPhase, setVoiceMode, setWakeLoadState, setWakeStandby, shouldReturnToWakeStandby,
   transcribe, voiceModeSupported,
 } from './store';
 import type {MeterHandle, RecorderHandle, RecordingRuntime, VoiceHostContext, VoiceSnapshot} from './types';
@@ -521,6 +521,7 @@ class VoiceController {
   }
 
   deliverTranscript(raw: string, auto: boolean, stripWake: boolean | WakeStripMode = false, fromWake = false, fromBarge = false) {
+    setLastVoiceError('');
     const snap = getVoiceSnapshot();
     const transcript = stripWakeByMode(raw, stripWake, wakePhrase());
     this.dispatch({
@@ -551,6 +552,7 @@ class VoiceController {
       .then(raw => this.deliverTranscript(raw, auto, stripWake, fromWake, fromBarge))
       .catch(error => {
         const message = error instanceof Error ? error.message : String(error);
+        setLastVoiceError(message);
         const standby = getVoiceSnapshot().mode === 'standby';
         this.dispatch({
           type: 'CLIP_SUBMIT_ERROR',
