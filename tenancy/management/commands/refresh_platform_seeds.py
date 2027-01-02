@@ -19,9 +19,11 @@ from django.core.management.base import BaseCommand
 
 SEEDS = Path(settings.BASE_DIR) / 'scripts' / 'platform_skill_seeds'
 SCAN = Path(settings.BASE_DIR) / 'seed-scan.json'
-# Seeds intentionally restored after an earlier retirement. Upgraded installs republish one
-# only when the release ships a new safe-scanned digest; retiring that digest keeps it retired.
-RESTORED_SEEDS = frozenset({'meeting-recap'})
+# Seeds intentionally restored after a specific prior retirement, mapped to the retired
+# digest(s) being undone. Retiring any newer revision stays retired even on later releases.
+RESTORED_SEEDS = {
+    'meeting-recap': frozenset({'c7ca64ef043e5419fa2ecb876bcb8a68ddc146e7f0cacdc11e1e1a3db52d80cf'}),
+}
 
 
 def seed_bundles(root=SEEDS):
@@ -61,7 +63,7 @@ def refresh(operator, reason, names=None, republish=RESTORED_SEEDS):
             kept += 1
             continue
         if newest is not None and newest.state == PlatformSkill.State.RETIRED:
-            if name not in republish or rows.filter(digest=digest).exists():
+            if newest.digest not in republish.get(name, ()) or rows.filter(digest=digest).exists():
                 left_out.append({'name': name, 'why': 'retired'})
                 continue
         if (entry := scans.get(name)) is None or entry.get('digest') != digest:
