@@ -20,7 +20,7 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
       {id: 'k2', name: 'Team speech server', provider: 'openai', kind: 'OpenAI-compatible'},
     ],
     openai_api_base: 'https://api.openai.com',
-    suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'whisper-1'},
+    suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'gpt-4o-mini-transcribe'},
   };
   await page.route('**/company/voice-settings', async route => {
     const change = route.request().postDataJSON(); saves.push(change);
@@ -67,7 +67,7 @@ test('Admin Voice settings configure dictation, read aloud, wake-word policy, an
   await model.fill('');
   // Self-hosted/other shows Server URL; changing the destination clears the chosen key and disables Save.
   await providerField.selectOption('own');
-  await expect(model).toHaveValue('whisper-1');
+  await expect(model).toHaveValue('gpt-4o-mini-transcribe');
   const serverUrl = page.getByLabel('Server URL');
   await expect(serverUrl).toHaveValue('');
   await expect(destination).toHaveText('Enter a server URL to choose where recordings go.');

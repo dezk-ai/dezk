@@ -53,7 +53,7 @@ EDGE_SPEECH_HEADER = 'X-Dezk-Speech-Edge'
 KEY_KINDS = (ModelProviderKey.Provider.OPENAI_API, ModelProviderKey.Provider.OPENAI)
 # Suggestions only; the administrator names the model that the endpoint serves.
 SUGGESTED_MODELS = {ModelProviderKey.Provider.OPENAI_API: 'gpt-4o-mini-transcribe',
-                    ModelProviderKey.Provider.OPENAI: 'whisper-1'}
+                    ModelProviderKey.Provider.OPENAI: 'gpt-4o-mini-transcribe'}
 CLIP_TYPES = {'audio/webm': 'webm', 'audio/mp4': 'mp4', 'audio/wav': 'wav'}
 # The registry's answer comes within the provider deadline; the socket wait covers it.
 TRANSCRIBE_WAIT = 40
