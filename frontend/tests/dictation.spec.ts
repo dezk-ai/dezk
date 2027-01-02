@@ -119,10 +119,32 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
   expect(await page.evaluate(() => [(window as any).opened, (window as any).tracksStopped]))
     .toEqual(await page.evaluate(() => [(window as any).opened, (window as any).opened]));
   expect(posts).toHaveLength(3);
-  // On-device TinyASR engine routes recorded clips to the local worker instead of /api/speech/transcribe.
+  // Saving on-device TinyASR in Admin -> Voice live-syncs the open tab without a page reload.
   await installFakeVadWorker(page);
   await installFakeWakeWorker(page);
-  await page.evaluate(() => {
+  const voiceSnapshot = {
+    browser_voices: 'local_and_online', dictation: true, dictation_engine: 'provider', wake_word: true,
+    streaming_dictation: true, key: 'k1', base_url: 'https://api.openai.com', model: 'gpt-4o-mini-transcribe',
+    working: true, provider_voice: false, voice_key: '', voice_base_url: '', voice_model: '', voice_name: '',
+    voice_working: false, suggested_voice_models: {'openai-api': 'gpt-4o-mini-tts', openai: 'tts-1'},
+    suggested_voice: 'alloy',
+    browser_voice_choices: [
+      {value: 'local_and_online', label: 'Local and online', help: 'Any voice of the browser.'},
+      {value: 'local_only', label: 'Local only', help: 'Only voices on the device.'},
+      {value: 'off', label: 'Off', help: 'No Listen button.'},
+    ],
+    keys: [{id: 'k1', name: 'OPENAI', provider: 'openai-api', kind: 'OpenAI API'}],
+    openai_api_base: 'https://api.openai.com',
+    suggested_models: {'openai-api': 'gpt-4o-mini-transcribe', openai: 'whisper-1'},
+  };
+  await page.route('**/company/voice-settings', async route => {
+    const change = route.request().postDataJSON();
+    await route.fulfill({json: {
+      ...voiceSnapshot, ...change, dictation: true, dictation_engine: 'local',
+      working: true, wake_word: true, streaming_dictation: false,
+    }});
+  });
+  await page.evaluate(data => {
     const w = window as any;
     w.deferMic = false;
     w.localSttNextText = 'Check GitLab issue 1999';
@@ -136,8 +158,24 @@ test('PTT dictation transcribes into the composer without auto-sending and handl
       });
     }
     w.__origDecodeAudioData = origDecode;
-    w.PlatformChatView.setDictation(true, 'local');
+    w.PlatformChatView.setDictation(true, 'provider');
+    w.PlatformChatView.setStreamingDictation(true);
+    const root = document.createElement('div');
+    root.id = 'voice-settings-view';
+    document.body.append(root);
+    w.__voiceSettingsHandle = w.PlatformChatView.mountVoiceSettings(root, data, 'csrf');
+  }, voiceSnapshot);
+  await page.locator('#voice-dictation > details > summary').click();
+  await page.getByLabel('Speech provider').selectOption('local');
+  await page.getByRole('button', {name: 'Save changes'}).click();
+  await expect(page.locator('#voice-dictation .connector-status')).toHaveText('On · On-device (TinyASR)');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.__voiceSettingsHandle?.clear();
+    delete w.__voiceSettingsHandle;
+    document.getElementById('voice-settings-view')?.remove();
   });
+  await page.unroute('**/company/voice-settings');
   await input.fill('');
   await recordClip();
   await expect(input).toHaveValue('Check GitLab issue 1999');

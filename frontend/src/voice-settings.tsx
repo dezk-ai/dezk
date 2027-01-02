@@ -10,8 +10,10 @@ import {type ReactNode, useEffect, useId, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ConnectorRow, type Status} from './connector-row';
 import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerReady} from './deferred-events';
+import {setDictation, setWakeWordPolicy} from './dictation';
 import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {ProviderVoiceTestButton} from './read-aloud/voice-picker';
+import {setStreamingDictation} from './speech-stream';
 import {
   LOCAL_DICTATION_PROVIDER, VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf,
   voiceProviderUrl, voicesForOutputModel,
@@ -24,7 +26,16 @@ export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choice
   managed_ai_tab?: string; managed_ai_tab_label?: string;
   suggested_models: Record<string, string>; provider_voice: boolean; voice_key: string; voice_base_url: string;
   voice_model: string; voice_name: string; voice_working: boolean; voice_choices?: string[];
-  suggested_voice_models: Record<string, string>; suggested_voice: string; wake_word?: boolean};
+  suggested_voice_models: Record<string, string>; suggested_voice: string; wake_word?: boolean;
+  streaming_dictation?: boolean};
+
+function syncDictationCompany(body: VoiceSnapshot) {
+  const dictationOn = Boolean(body.dictation && body.working);
+  const engine = !dictationOn ? 'off' : (body.dictation_engine === 'local' ? 'local' : 'provider');
+  setDictation(dictationOn, engine);
+  setWakeWordPolicy(Boolean(dictationOn && body.wake_word !== false));
+  setStreamingDictation(Boolean(body.streaming_dictation));
+}
 
 function openManagedSetupTab(manageTab: string) {
   if (!manageTab) return;
@@ -119,6 +130,7 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       setData(body);
       syncReadAloudCompany(body.browser_voices, Boolean(body.provider_voice && body.voice_working),
         body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
+      syncDictationCompany(body);
       if (row === 'dictation') {
         if (body.dictation_engine === 'local') {
           setProviderId(LOCAL_DICTATION_PROVIDER.id);
@@ -518,6 +530,7 @@ export function VoiceSettingsShell({initial, csrf}: {initial: VoiceSnapshot; csr
           next.voice_name || '',
           Array.isArray(next.voice_choices) ? next.voice_choices : [],
         );
+        syncDictationCompany(next);
         setReloadVersion(version => version + 1);
       })
       .catch(() => {});

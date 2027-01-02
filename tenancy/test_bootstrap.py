@@ -495,21 +495,25 @@ class BootstrapTests(TestCase):
             self.assertEqual(settings_of(dictation=True, dictation_engine='local', key=str(keys['openai-api'].pk)).status_code, 400)
             self.assertEqual(settings_of(dictation=True, dictation_engine='bogus', key=None, base_url='', model='').status_code, 400)
             local_res = settings_of(dictation=True, dictation_engine='local')
-            self.assertEqual((local_res.status_code, local_res.json()['dictation_engine'], local_res.json()['working']),
-                             (200, 'local', True))
+            self.assertEqual((local_res.status_code, local_res.json()['dictation_engine'],
+                              local_res.json()['working'], local_res.json()['streaming_dictation']),
+                             (200, 'local', True, False))
             local_shell = plain.get(reverse('api-bootstrap')).json()['shell']['voice']
             self.assertEqual((local_shell['dictation'], local_shell['dictation_engine'],
                               local_shell['streaming_dictation'], local_shell['wake_word']),
                              (True, 'local', False, True))
-            self.assertEqual(send().status_code, 404)
+            local_send = send()
+            self.assertEqual((local_send.status_code, local_send.json()['error']),
+                             (404, 'Dictation now runs on your device. Reload Dezk and try again.'))
             self.assertEqual((records, called.call_count), ([], 0))
             self.assertEqual(settings_of(dictation=False, dictation_engine='local').status_code, 200)
             self.assertEqual(plain.get(reverse('api-bootstrap')).json()['shell']['voice']['dictation_engine'], 'off')
             # Switching back to provider restores the OpenAI endpoint cleanly.
             back = settings_of(dictation=True, dictation_engine='provider',
                                key=str(keys['openai-api'].pk), base_url='', model='gpt-4o-mini-transcribe')
-            self.assertEqual((back.status_code, back.json()['dictation_engine'], back.json()['working']),
-                             (200, 'provider', True))
+            self.assertEqual((back.status_code, back.json()['dictation_engine'],
+                              back.json()['working'], back.json()['streaming_dictation']),
+                             (200, 'provider', True, True))
             # The clip is bounded and must be the container it says, all before any audit or registry call.
             for args, status in (({'kind': 'audio/ogg'}, 415), ({'seconds': '121.5'}, 413), ({'seconds': 'nan'}, 413),
                                  ({'seconds': 'x'}, 400), ({'body': b'RIFF....WAVE'}, 400),
