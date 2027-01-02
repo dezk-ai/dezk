@@ -1745,8 +1745,8 @@ for (const [role, company] of [['owner', ['Shared', 'People', 'Admin']], ['admin
   test(`#285 a ${role} sees exactly the menu entries the role allows, each a named icon in the strip`, async ({page}) => {
     await page.setViewportSize({width: 1440, height: 900});
     await startMenu(page, role);
-    // Files sits with Agents and Rooms in the top rail view switcher; My Work holds Alerts, Connections, and Saved; Company holds full-page views.
-    expect(await menuNames(page, 'work')).toEqual(['Alerts · 3 unread', 'Connections', 'Saved']);
+    // Files sits with Agents and Rooms in the top rail view switcher; My Work holds Alerts, Connections, Saved, and Routines; Company holds full-page views.
+    expect(await menuNames(page, 'work')).toEqual(['Alerts · 3 unread', 'Connections', 'Saved', 'Routines']);
     if (company) {
       expect(await menuNames(page, 'company')).toEqual(company);
       await expect(page.getByRole('group', {name: 'COMPANY'})).toBeVisible();
@@ -1768,8 +1768,8 @@ test('#285 My Work and Company stay named groups with no heading row in the stri
   await startMenu(page, 'owner');
   // The owner (2026-11-02): the icons sit in the strip, so the My Work heading and its fold chevron are not shown;
   // the groups keep their names for a screen reader.
-  // My Work holds Alerts, Connections, and Saved; Company holds Shared, People and Admin (full pages).
-  await expect(page.getByRole('group', {name: 'My Work'}).getByRole('button')).toHaveCount(3);
+  // My Work holds Alerts, Connections, Saved, and Routines; Company holds Shared, People and Admin (full pages).
+  await expect(page.getByRole('group', {name: 'My Work'}).getByRole('button')).toHaveCount(4);
   await expect(page.getByRole('group', {name: 'COMPANY'}).getByRole('button')).toHaveCount(3);
   await expect(page.locator('#rail-menu .rail-menu-head')).toBeHidden();
   await expect(page.locator('[data-rail-toggle="menu"]')).toBeHidden();
@@ -1912,8 +1912,10 @@ test('#285 every theme keeps menu text, the selected state and hover readable', 
 test('#285 simple mode keeps its own entries with icons', async ({page}) => {
   await page.setViewportSize({width: 1440, height: 900});
   await startMenu(page, 'member', {overrides: {admin_assistant: true, assistant_bots: true}, appearance: {interface_mode: 'simple'}});
-  // The owner (2026-11-02): Routines is a tab of the agent's panel, not a menu entry.
-  await expect(page.locator('#rail-menu').getByRole('button', {name: 'Routines', exact: true})).toHaveCount(0);
+  // Routine Inbox is a My Work entry with an icon; the old simple-only routines button stays absent.
+  await expect(page.locator('#simple-routines-button')).toHaveCount(0);
+  await expect(page.locator('#rail-menu #routines-button')).toHaveAccessibleName('Routines');
+  await expect(page.locator('#rail-menu #routines-button .glyph svg')).toBeVisible();
   // The Admin assistant is in the agent list, so the menu has no second entry for it.
   await expect(page.locator('#rail-menu').getByRole('button', {name: 'Admin assistant', exact: true})).toHaveCount(0);
   await expect(page.locator('#admin-assistant-entry')).toBeVisible();
