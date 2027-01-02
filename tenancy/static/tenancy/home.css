@@ -1414,7 +1414,7 @@ html[data-popout] .console-top{display:none}
 .diff-line.remove{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
 .diff-line.skip{color:var(--muted);font-style:italic}
 .diff-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.bot-template-diff-trigger,.agent-skill-diff{width:auto;margin:0;align-self:flex-start}
+.bot-template-diff-trigger,.agent-skill-diff{width:auto;margin:0;align-self:flex-start;justify-self:start}
 /* ADR 0208: announcements occupy bounded normal flow, leaving the app usable. */
 #app-root:has(>.announcement-banners){display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 #app-root:has(>.announcement-banners)>.app{height:auto;min-height:0;flex:1}

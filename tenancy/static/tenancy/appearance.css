@@ -5009,6 +5009,11 @@ html[data-theme="contrast"] :is(#agent-settings.agent-modal, #panel) {
   margin: 0; font-size: 0.875rem; font-weight: 600; letter-spacing: -0.005em; text-transform: none; color: var(--text);
 }
 #agent-settings.agent-modal #chat-bot-edit .bot-edit-section textarea { min-height: 112px; max-height: 360px; }
+#agent-settings.agent-modal #chat-bot-edit .bot-template-diff-trigger {
+  justify-self: start; width: auto; padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px !important;
+}
+#agent-settings.agent-modal .diff-preview { border-radius: 8px; }
+#agent-settings.agent-modal .diff-actions button { border-radius: 8px !important; }
 #agent-settings.agent-modal #chat-bot-edit .bot-model-field { display: grid; gap: 10px; }
 #agent-settings.agent-modal #chat-bot-edit .bot-model-field + .bot-job-spend { padding-top: 12px; border-top: 1px solid var(--line-soft); }
 #agent-settings.agent-modal #chat-bot-edit :is(.bot-model-field, .bot-job-spend) label {

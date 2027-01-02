@@ -132,8 +132,11 @@ class PlatformSkillTests(TestCase):
                 first = refresh_platform_seeds.refresh(self.operator.username, 'Release seeds')
         self.assertEqual(len(first['published']), len(bundles))
         stored_state(PlatformSkill.objects.get(name='helpdesk-triage'), PlatformSkill.State.RETIRED)
+        retired_recap = PlatformSkill.objects.get(name='meeting-recap')
+        stored_state(retired_recap, PlatformSkill.State.RETIRED)
+        republish_map = {'meeting-recap': frozenset({retired_recap.digest})}
         edited = {name: next(item for item in bundles if item['name'] == name)
-                  for name in ('meeting-prep', 'decision-brief', 'contract-review', 'helpdesk-triage')}
+                  for name in ('meeting-prep', 'meeting-recap', 'decision-brief', 'contract-review', 'helpdesk-triage')}
         for item in edited.values():
             item['files'] = {**item['files'], 'SKILL.md': item['files']['SKILL.md'] + '\nA later line.\n'}
         scans = {item['name']: {'digest': bundle_digest(item['files']), 'verdict': 'safe'} for item in bundles
@@ -145,8 +148,28 @@ class PlatformSkillTests(TestCase):
             path.write_text(json.dumps({'schema': 1, 'seeds': scans}))
             with patch.object(refresh_platform_seeds, 'SCAN', path), \
                     patch.object(refresh_platform_seeds, 'seed_bundles', return_value=bundles):
-                result = refresh_platform_seeds.refresh(self.operator.username, 'Refresh from the release')
-                self.assertEqual(refresh_platform_seeds.refresh(self.operator.username, 'Again')['published'], [])
+                result = refresh_platform_seeds.refresh(self.operator.username, 'Refresh from the release',
+                                                        republish=republish_map)
+                self.assertEqual(refresh_platform_seeds.refresh(self.operator.username, 'Again',
+                                                                republish=republish_map)['published'], [])
+                # Retiring the restored revision keeps it retired even when a later release changes its digest.
+                restored_recap = PlatformSkill.objects.filter(name='meeting-recap').order_by('-revision').first()
+                self.assertEqual((restored_recap.revision, restored_recap.state), (2, PlatformSkill.State.PUBLISHED))
+                stored_state(restored_recap, PlatformSkill.State.RETIRED)
+                self.assertEqual(refresh_platform_seeds.refresh(self.operator.username, 'Named', {'meeting-recap'},
+                                                                republish=republish_map),
+                                 {'published': [], 'kept': 0, 'left_out': [{'name': 'meeting-recap', 'why': 'retired'}]})
+                later_recap = {**edited['meeting-recap'], 'files': {
+                    **edited['meeting-recap']['files'],
+                    'SKILL.md': edited['meeting-recap']['files']['SKILL.md'] + '\nYet another line.\n',
+                }}
+                later_scans = {**scans, 'meeting-recap': {'digest': bundle_digest(later_recap['files']), 'verdict': 'safe'}}
+                path.write_text(json.dumps({'schema': 1, 'seeds': later_scans}))
+                with patch.object(refresh_platform_seeds, 'seed_bundles', return_value=[later_recap]):
+                    self.assertEqual(refresh_platform_seeds.refresh(self.operator.username, 'Later release',
+                                                                    republish=republish_map),
+                                     {'published': [], 'kept': 0, 'left_out': [{'name': 'meeting-recap', 'why': 'retired'}]})
+                path.write_text(json.dumps({'schema': 1, 'seeds': scans}))
                 # ADR 0247 amendment of 2026-11-10: an install's --release-skills run publishes every seed,
                 # so a new or rebuilt company holds the whole platform catalog with no click.
                 from django.core.management import call_command
@@ -154,18 +177,19 @@ class PlatformSkillTests(TestCase):
                     call_command('refresh_platform_seeds', '--release-skills', operator=self.operator.username,
                                  reason='Release skills', stdout=io.StringIO())
                 self.assertEqual(release_run.call_args.args[2:], (None,))
-                self.assertEqual(refresh_platform_seeds.refresh(self.operator.username, 'Named', {'helpdesk-triage'}),
+                self.assertEqual(refresh_platform_seeds.refresh(self.operator.username, 'Named', {'helpdesk-triage'},
+                                                                republish=republish_map),
                                  {'published': [], 'kept': 0, 'left_out': [{'name': 'helpdesk-triage', 'why': 'retired'}]})
             with patch.object(refresh_platform_seeds, 'SCAN', path.with_name('absent')), \
                     patch.object(refresh_platform_seeds, 'seed_bundles', return_value=bundles):
                 self.assertEqual({item['why'] for item in refresh_platform_seeds.refresh(
-                    self.operator.username, 'No scan file')['left_out']}, {'no-scan', 'retired'})
-        self.assertEqual(result, {'published': ['meeting-prep'], 'kept': len(bundles) - 4, 'left_out': [
+                    self.operator.username, 'No scan file', republish=republish_map)['left_out']}, {'no-scan', 'retired'})
+        self.assertEqual(result, {'published': ['meeting-prep', 'meeting-recap'], 'kept': len(bundles) - 5, 'left_out': [
             {'name': 'contract-review', 'why': 'scan-refused'}, {'name': 'decision-brief', 'why': 'no-scan'},
             {'name': 'helpdesk-triage', 'why': 'retired'}]})
-        self.assertEqual(PlatformSkill.objects.count(), rows + 1)
+        self.assertEqual(PlatformSkill.objects.count(), rows + 2)
         self.assertEqual([(row['action'], row['reason']) for row in self.history].count(
-            ('platform_skill.published', 'Refresh from the release')), 1)
+            ('platform_skill.published', 'Refresh from the release')), 2)
         # The build's scan records the digest of the seed files and the verdict.
         seeds = settings.BASE_DIR / 'scripts' / 'platform_skill_seeds'
         worker = lambda request: {'ok': True, 'result': {'scan_verdict': 'safe', 'trust_level': 'community'}} \
