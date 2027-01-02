@@ -41,8 +41,8 @@ class Wake:
             self.connected = False
             raise OSError('Disconnected')
         if self.notified:
-            self.notified = False
-            return True
+            notified, self.notified = self.notified, False
+            return notified
         self.clock.sleep(seconds)
         return False
 
@@ -92,6 +92,18 @@ class LoopTests(SimpleTestCase):
         self.loop.step()
         self.assertEqual(self.published, [(('a', 'b'), False)])
 
+
+    def test_a_notice_of_waiting_work_starts_the_next_maintenance_pass_early(self):
+        wake = Wake(self.clock)
+        self.loop = self.make_loop(wake)
+        self.settle()
+        for seconds, expected in ((.3, 1), (3, 3.2)):  # A second after the last pass, or at the shortest wait.
+            self.clock.seconds, wake.notified = seconds, 'authority-due'
+            self.loop.wait()
+            self.loop.wait()
+            self.assertEqual(self.clock.seconds, expected)
+            self.loop.step()
+            self.assertEqual(self.loop.maintenance_at, self.clock.seconds + 5)
 
     def test_a_full_batch_drains_before_one_combined_publication(self):
         self.loop.reader = mock.Mock(side_effect=[ChangeBatch((Change(1, 'a', 'membership'),), more=True),
@@ -283,6 +295,11 @@ class PostgresLoopTests(TransactionTestCase):
         edge.execute('LISTEN runtime_change')
         wake.heartbeat()
         self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=1)], ['control'])
+        # A content service's notice that work waits for its authority reaches the publisher only; other keys do not.
+        from workspaces.stream_wake import AUTHORITY_DUE, NOTIFY
+        edge.execute(NOTIFY, [['page', AUTHORITY_DUE]])
+        self.assertEqual(wake.wait(1), AUTHORITY_DUE)
+        self.assertEqual([notice.payload for notice in edge.notifies(timeout=1, stop_after=1)], ['page'])
         wake.connection.close()
         self.assertTrue(wake.connect())
 

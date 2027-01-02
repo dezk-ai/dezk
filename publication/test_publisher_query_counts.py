@@ -179,6 +179,14 @@ class PublisherQueryCountTests(PublisherFixture, TestCase):
         self.assertLessEqual(counts['publisher:node-authority'], 352, dict(sorted(counts.items())))  # measured 320
 
     def test_published_members_and_schedule_keep_node_polls_within_bounds(self):
+        # The cycle that gives stored work its authority wakes the runtime's due read once; the next one does not.
+        from django.test.utils import CaptureQueriesContext
+        from workspaces.stream_wake import ROOM_DUE
+        for notices in (1, 0):
+            with CaptureQueriesContext(connection) as queries:
+                self.publisher.cycle()
+            self.assertEqual(sum(ROOM_DUE in query['sql'] for query in queries.captured_queries), notices)
+            self.advance()
         from .models import NodeAuthorityPublication
         from workspaces.node_authority import NodeAuthorityDocument
         self.idle_cycles(cycles=1)

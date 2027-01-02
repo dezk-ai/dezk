@@ -92,7 +92,7 @@ from .skill_store import (
     SkillRefused as SkillRefused,
     hub_skills_offered as hub_skills_offered,
 )
-from .stream_wake import owner_key, room_key as room_key
+from .stream_wake import AUTHORITY_DUE, owner_key, room_key as room_key
 
 def extension_requests():
     """``{action: (closed request shapes, handler)}``: the content requests that the chat edge actions of an
@@ -357,6 +357,11 @@ class ConversationService(
     def version(self, owner, conversation):
         with self.versions_lock:
             return self.versions.get((owner['tenant'], owner['subject'], conversation), 0)
+
+    def authority_due(self):
+        """Ask the publisher to publish the authority of a new job or agent message now, not at its next pass."""
+        if self.stream_wake is not None:
+            self.stream_wake.mark(AUTHORITY_DUE)
 
     def changed(self, owner, conversation):
         if self.turn_observer is not None:

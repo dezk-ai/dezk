@@ -1548,7 +1548,10 @@ class BotEffectsTests(BotEffectsFixtureMixin, ContentServiceFixture, TestCase):
         # The jobs keep the spend limit that the agent had at the call; a later change is for later jobs.
         agent = service.content.bots.default(grant['owner'], platform_version=self.context['bot_version'])
         service.content.bots.set_job_spend(grant['owner'], agent, 2_000_000)
-        queued = start()
+        # The publisher hears of the jobs at once, so they do not wait for its next pass.
+        with patch.object(service.content, 'stream_wake', Mock()) as wake:
+            queued = start()
+        wake.mark.assert_called_once_with('authority-due')
         self.assertEqual((queued['status'], [item['task_index'] for item in queued['jobs']]), ('queued', [0, 1]))
         service.content.bots.set_job_spend(grant['owner'], agent, None)
         self.assertEqual(start(), queued)

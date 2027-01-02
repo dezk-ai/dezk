@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from .authority_changes import prune_processed, read_changes
 from workspaces.metric_hooks import record
+from workspaces.stream_wake import AUTHORITY_DUE
 
 
 class PublisherDriver(Protocol):
@@ -27,6 +28,8 @@ class PublisherDriver(Protocol):
 
 MAINTENANCE_SECONDS = 5
 CATCH_UP_SECONDS = 60
+# A notice that work waits for its authority starts a maintenance pass, but not within this time of the last one.
+AUTHORITY_DUE_SECONDS = 1
 SQLITE_POLL_SECONDS = 1
 POLL_HEALTH_SECONDS = 1
 POLL_HEALTH_LEAD_SECONDS = 0.1
@@ -66,12 +69,14 @@ class PostgresWake:
         return True
 
     def wait(self, seconds):
+        """Whether the change log can have news, or AUTHORITY_DUE when stored work waits for its authority."""
         if self.connection is None:
             time.sleep(min(SQLITE_POLL_SECONDS, seconds))
             return True
         try:
             with closing(self.connection.notifies(timeout=seconds, stop_after=1)) as notices:
-                return next(notices, None) is not None
+                notice = next(notices, None)
+                return AUTHORITY_DUE if notice is not None and notice.payload == AUTHORITY_DUE else notice is not None
         except Exception:
             self.close()
             raise
@@ -117,7 +122,7 @@ class PublicationLoop:
         self._last_publication = None
         self.pending, self.bounds, self.retry_at, self.errors = set(), {}, {}, {}
         self.read_requested = True
-        self.maintenance_at = self.read_at = self.prune_at = 0.0
+        self.maintained_at = self.maintenance_at = self.read_at = self.prune_at = 0.0
         self.heartbeat_at = 0.0
 
     def step(self):
@@ -215,7 +220,7 @@ class PublicationLoop:
             self.retry_at = {key: value for key, value in self.retry_at.items() if key in self.known}
             self.errors = {key: value for key, value in self.errors.items() if key in self.known}
             self.pending.update(set(self.known) - previous if self.maintain is not None else self.known)
-            self.maintenance_at = at + MAINTENANCE_SECONDS
+            self.maintained_at, self.maintenance_at = at, at + MAINTENANCE_SECONDS
         if reconnect:
             self.cursor = 0
             self.read_requested = True
@@ -355,6 +360,9 @@ class PublicationLoop:
         else:
             try:
                 notified = self.wake.wait(seconds)
+                if notified == AUTHORITY_DUE:
+                    self.maintenance_at = min(self.maintenance_at, self.maintained_at + AUTHORITY_DUE_SECONDS)
+                    return
                 if notified and self.poll_cache is not None:
                     self.poll_cache.suspend()
                 self.read_requested |= notified
