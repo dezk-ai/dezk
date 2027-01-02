@@ -648,9 +648,11 @@ test('background jobs show running progress, stop confirmation, and pause pollin
     expect(ctx.getJobReads()).toBeGreaterThan(unread);
   }).toPass({timeout: 5000});
   ctx.setJobs([waiting]);
-  await page.clock.fastForward(5000);
   const row = page.locator('.job-question');
-  await expect(row).toContainText(`Background job · New job · Waiting for your answer until ${at}`);
+  await expect(async () => {
+    await page.clock.fastForward(5000);
+    await expect(row).toContainText(`Background job · New job · Waiting for your answer until ${at}`, {timeout: 250});
+  }).toPass({timeout: 5000});
   await expect(row).toContainText('Which <b>list</b>?');
   await expect(row).toContainText('If you do not answer: December');
   await show(true);

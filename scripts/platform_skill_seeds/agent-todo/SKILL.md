@@ -1,7 +1,7 @@
 ---
 name: agent-todo
 description: "Required for any to-do list, task list or tracker that must last past this turn: read this skill first, and do not make your own to-do file. Adds, finishes and reviews items, tracks follow-ups, and opens its own live to-do app. For a plan of this turn only, use todo_list."
-version: 2.3.1
+version: 2.3.2
 author: Dezk
 license: MIT
 metadata:
@@ -107,7 +107,9 @@ A list file looks like this, so you can read it:
 `due` is when the work must be finished. A `next` line is when to act again, and an item has at most one.
 Run `check` if a list looks wrong. For a line that it reports, use `set` or `add` to replace it, and tell the member.
 Read a list before you say what it holds, and tell the user what changed.
-Keep each list under 8,000 characters, and ask the user before you remove done items.
+Each list file holds up to 64 KiB, enforced by `todo.py`.
+Never refuse to add items, `--suggested` entries, or progress notes because of list length unless `todo.py` itself refuses at 64 KiB.
+If a list nears 64 KiB (or `todo.py` reports it is full), ask the member in chat to split work into a second list or archive done items, and never remove done items without asking.
 
 ## Finish or change an item
 
