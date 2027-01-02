@@ -36,6 +36,7 @@ import {RoomFilePane} from './room-file-pane';
 import {SkillPane, skillPaneTitle} from './skill-pane';
 import {pageReader} from './page-reader';
 import {RegionBoundary} from './region-boundary';
+import {StarButton} from './library-store';
 import {filePaneNumbers, publishNumbers, type Numbered} from './pane-state';
 export {filePaneNumbers, openBeside, usePaneNumber, usePaneNumbers} from './pane-state';
 export {publishTurns, useTurns} from './turns-store';
@@ -839,6 +840,34 @@ type PanesGridProps = {
   turns: Turn[];
 };
 
+function PaneStarButton({pane, name, conversation, turns}: {pane: PaneSpec; name: string; conversation: string; turns: Turn[]}) {
+  if (pane.kind === 'file') {
+    const isPage = pane.path.endsWith('.page.json');
+    const caption = pane.path.split('/').pop() || pane.path;
+    return <StarButton className="pane-icon-button star-button"
+      kind={isPage ? 'dashboard' : 'file'} title={caption}
+      metadata={isPage ? {path: pane.path, dashboard_kind: 'file'} : {path: pane.path, ...(conversation ? {conversation} : {})}}/>;
+  }
+  if (pane.kind === 'version') {
+    const shown = (turns.find(item => item.message === pane.message) as StepsTurn | undefined)?.shown?.find(file => file.id === pane.file);
+    if (!shown?.path) return null;
+    const isPage = shown.path.endsWith('.page.json');
+    const caption = shown.title || shown.name || shown.path.split('/').pop() || shown.path;
+    return <StarButton className="pane-icon-button star-button"
+      kind={isPage ? 'dashboard' : 'file'} title={caption}
+      metadata={isPage ? {path: shown.path, dashboard_kind: 'file'} : {path: shown.path, ...(conversation ? {conversation} : {})}}/>;
+  }
+  if (pane.kind === 'page') {
+    return <StarButton className="pane-icon-button star-button"
+      kind="dashboard" title={name} metadata={{page_id: pane.page, dashboard_kind: 'page'}}/>;
+  }
+  if (pane.kind === 'app') {
+    return <StarButton className="pane-icon-button star-button"
+      kind="dashboard" title={name} metadata={{app_id: pane.app, dashboard_kind: 'app'}}/>;
+  }
+  return null;
+}
+
 function PanesGrid({state, csrf, choices, conversation, visible, overlay, container, numbers, turns}: PanesGridProps) {
   const split = state.room > 0 && !state.popout;
   const tracks = visible.map((_, i) => split ? state.weights[i + 1] ?? 1 : 1);
@@ -874,6 +903,7 @@ function PanesGrid({state, csrf, choices, conversation, visible, overlay, contai
         {pane.kind === 'files' && choices.files ? <FilesPaneTitle name={name} tabsInHead={split}/>
           : <strong className="pane-title" title={name}>{name}</strong>}
         {pane.kind === 'app' && <span className="pane-head-tools" id={`pane-tools-${index}`}/>}
+        <PaneStarButton pane={pane} name={name} conversation={conversation} turns={turns}/>
         {['file', 'version', 'attachment', 'page', 'app'].includes(pane.kind) && <button type="button" className="pane-icon-button pane-print"
           aria-label="Print or save as PDF" title="Print or save as PDF" onClick={async event => {
             const req = ++printReqRef.current;
