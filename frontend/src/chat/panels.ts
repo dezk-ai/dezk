@@ -8,7 +8,7 @@ import {jobLabel, mountJobs, unended, type Job} from '../jobs';
 import {setRecapFacts} from '../recap';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
-import {routineCreatePrompt, routineEditDraft} from '../routine-ui';
+import {mergeEditDraft, routineCreatePrompt, routineEditDraft} from '../routine-ui';
 import {mountRoutines} from '../routines';
 import type {Undone} from '../remembered';
 import type {SkillDraft} from '../skill-draft';
@@ -144,7 +144,7 @@ export function mountChatPanels(ctx: ChatContext) {
     },
     askEdit: (owner, _item, label, when) => {
       if (state.machine.stopped || owner !== state.conversation) return;
-      composer.setDraft(routineEditDraft(label, when));
+      composer.setDraft(mergeEditDraft(composer.getDraft(), routineEditDraft(label, when)));
       window.dispatchEvent(new CustomEvent('platform:close-drawer'));
       requestAnimationFrame(() => composer.focus());
     },

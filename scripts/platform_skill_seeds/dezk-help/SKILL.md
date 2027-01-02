@@ -85,8 +85,8 @@ Type what should happen and when in Routines, or ask in chat.
 One routine covers a window, such as hourly from 9 to 5.
 Or enter `/routine`, review settings, and select Save routine.
 Use Run now to run at once, or Ask agent to edit to draft a change.
-Room routines need the owner's approval (Approve, Decline, Cancel routine).
-A paused routine must repeat; resume before changing to Once, or cancel it.
+Room routines need the agent owner's approval (Approve, Approve again, Decline, Cancel routine).
+A paused routine can need fresh approval; it must repeat (resume before Once, or cancel).
 You cannot approve or cancel another member's routine.
 A run with nothing new posts nothing unless told to.
 Do not promise a run succeeded without its result.

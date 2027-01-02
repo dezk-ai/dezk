@@ -380,7 +380,7 @@ function AssistantBots({target, topTarget, shell}: {target: HTMLElement | null; 
   });
   const askAssistantEdit = (botId: string, routine: {name: string; schedule_text: string}) => {
     window.dispatchEvent(new CustomEvent('platform:app-ask', {
-      detail: {bot: botId, text: routineEditDraft(routine.name, routine.schedule_text), send: false},
+      detail: {bot: botId, text: routineEditDraft(routine.name, routine.schedule_text), send: false, preserveDraft: true},
     }));
     window.dispatchEvent(new CustomEvent('platform:close-drawer'));
   };

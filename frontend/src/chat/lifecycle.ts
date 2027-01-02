@@ -5,6 +5,7 @@ import {PageHistory} from '../history';
 import {forgetRunningReplies, stopReading} from '../read-aloud';
 import {setRecapFacts} from '../recap';
 import {formatRoute, parseRoute} from '../route';
+import {mergeEditDraft} from '../routine-ui';
 import {RUN_STOP_EVENT} from '../run-strip';
 import {PREFETCH_FRESH_MS} from './cache';
 import {
@@ -366,18 +367,22 @@ function bindLifecycleEvents(ctx: ChatContext): void {
       return;
     }
     void (async () => {
-      if (currentBotId(state.machine) !== bot) await ctx.ops.selectBot(bot);
-      if (state.machine.stopped || currentBotId(state.machine) !== bot) {
+      try {
+        if (currentBotId(state.machine) !== bot) await ctx.ops.selectBot(bot);
+        if (state.machine.stopped || currentBotId(state.machine) !== bot) {
+          detail?.onResult?.(false);
+          return;
+        }
+        if (send) {
+          const sent = await composer.submit(text, detail?.preserveDraft ? {preserveDraft: true} : undefined);
+          detail?.onResult?.(sent);
+        } else {
+          composer.setDraft(detail?.preserveDraft ? mergeEditDraft(composer.getDraft(), text) : text);
+          requestAnimationFrame(() => composer.focus());
+          detail?.onResult?.(true);
+        }
+      } catch {
         detail?.onResult?.(false);
-        return;
-      }
-      if (send) {
-        const sent = await composer.submit(text, detail?.preserveDraft ? {preserveDraft: true} : undefined);
-        detail?.onResult?.(sent);
-      } else {
-        composer.setDraft(text);
-        requestAnimationFrame(() => composer.focus());
-        detail?.onResult?.(true);
       }
     })();
   });

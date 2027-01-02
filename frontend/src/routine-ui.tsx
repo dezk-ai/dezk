@@ -24,6 +24,13 @@ export function routineEditDraft(label: string, when: string) {
   return cleanWhen ? `Edit the routine "${cleanLabel}" (${cleanWhen}): ` : `Edit the routine "${cleanLabel}": `;
 }
 
+/** Prepend an edit prompt while preserving any non-empty unsent composer draft. */
+export function mergeEditDraft(current: string, prefix: string) {
+  const kept = current.trim();
+  if (!kept || kept.startsWith(prefix.trimEnd())) return prefix;
+  return `${prefix}\n${current}`;
+}
+
 /** The Routines heading, its add button, a short note, and the list or its empty state. */
 export function RoutineSection({listId, add, note, quickAdd, status, empty, children}: {listId: string;
     add?: {id: string; label: string; title: string; disabled?: boolean; onClick: () => void}; note?: ReactNode;
