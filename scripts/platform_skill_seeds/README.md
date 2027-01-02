@@ -183,6 +183,7 @@ None has a helper file, and none grants a tool, network, connector or write perm
 Each change to mail, calendar or files still waits for the member's approval.
 - `inbox-triage` (Inbox Triage, Sales Follow-up, Customer Success, Chief of Staff) adapts the MIT-licensed Hermes `email-inbox-triage` procedure by Ben Barclay and Hermes Agent, without its send and archive steps.
 - `meeting-prep` (Meeting Prep, Chief of Staff) is an original procedure for a sourced meeting brief.
+- `meeting-recap` (Meeting Prep, Chief of Staff, Project Manager) is an original procedure for a sourced post-meeting recap: decisions, task owners, open items, and optional follow-up drafts.
 - `web-research` (Research Analyst, Market & Competitor Watch) adapts the MIT-licensed Hermes `grounded-citations` procedure by Hermes Agent and Teknium, without its ledger script.
 - `competitor-watch` (Market & Competitor Watch) adapts the MIT-licensed Hermes `competitor-news-monitor` procedure by Ben Barclay and Hermes Agent; a Dezk routine replaces its cron job and state file.
 - `contract-review` (Contract Review) extracts terms, dates and risks with clause numbers; it is not legal advice.
