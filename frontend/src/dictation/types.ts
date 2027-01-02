@@ -34,6 +34,7 @@ export type VoiceSnapshot = {
   wake: WakeLoadState;
   enrollStatus: string;
   ended: string;
+  lastError?: string;
 };
 
 export type VoiceHostContext = {

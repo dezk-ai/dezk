@@ -1171,7 +1171,11 @@ _ACTION_SCHEMAS = {
         frozenset({'conversation', 'request', 'text'}),
         frozenset({'conversation', 'request', 'text', 'attachments'}),
         frozenset({'conversation', 'request', 'text', 'spoken'}),
+        frozenset({'conversation', 'request', 'text', 'voice_status'}),
         frozenset({'conversation', 'request', 'text', 'attachments', 'spoken'}),
+        frozenset({'conversation', 'request', 'text', 'attachments', 'voice_status'}),
+        frozenset({'conversation', 'request', 'text', 'spoken', 'voice_status'}),
+        frozenset({'conversation', 'request', 'text', 'attachments', 'spoken', 'voice_status'}),
     ),
     'history': (frozenset({'conversation'}),),
     'history_page': (frozenset({'conversation', 'before', 'limit'}),),
@@ -1957,6 +1961,9 @@ class _ChatApiHandler:
                 raise
             return web.json_response({'steered': True, 'message': admitted, 'sequence': res['sequence']},
                                      headers=headers)
+        if action == 'submit' and 'voice_status' in values:
+            from .voice_tools import validate_voice_status
+            values = {**values, 'voice_status': validate_voice_status(values['voice_status'])}
         if action == 'submit' and 'attachments' in values:
             # ADR 0141: the identifiers become the member's own records, or nothing.
             if attachments is None:

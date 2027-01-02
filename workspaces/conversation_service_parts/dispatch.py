@@ -15,7 +15,11 @@ class DispatchMixin:
         'submit': (frozenset({'action', 'cookie', 'conversation', 'request', 'text'}),
                    frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments'}),
                    frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'spoken'}),
-                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'spoken'})),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'voice_status'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'spoken'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'voice_status'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'spoken', 'voice_status'}),
+                   frozenset({'action', 'cookie', 'conversation', 'request', 'text', 'attachments', 'spoken', 'voice_status'})),
         'history': (frozenset({'action', 'cookie', 'conversation'}),),
         # ADR 0145: one stored part of a file a turn showed, for its owner.
         'shown_file': (frozenset({'action', 'cookie', 'conversation', 'message', 'file', 'part'}),

@@ -313,7 +313,7 @@ async def run(config, guest_fd):
             raise ProviderDenied('Invalid guest-tools fixture mode.')
         if (mode.local_tools or guest_tools or config.get('host_connector_tools') is not None
                 or config.get('host_schedule_tools') or config.get('host_egress_tools')
-                or config.get('host_conversation_history_tools') or config.get('host_attached_skill_tools')):
+                or config.get('host_conversation_history_tools') or config.get('host_voice_status_tools') or config.get('host_attached_skill_tools')):
             # Every guest shell call, host connector read, schedule proposal and egress
             # request is a reviewed action; the broker refuses those tables without a
             # required reviewer.

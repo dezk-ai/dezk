@@ -358,10 +358,16 @@ Companies without a speech key can enable on-device browser dictation (`SpeechSe
   Recordings stay inside the browser and are never sent to the Dezk host or a third-party provider.
 - While `dictation_engine = "local"`, `/api/speech/transcribe` and `/chat/speech/stream` refuse requests (404).
 - Server-side provider dictation (`dictation_engine = "provider"`) remains available for Managed AI and BYOK configurations.
-- On 2027-01-02 the product owner made on-device TinyASR dictation and browser voices the defaults for new companies and for existing companies with no saved `SpeechSetting` row.
-  Any saved company row where an administrator turned dictation off or selected a cloud speech provider stays unchanged.
+- On 2027-01-02 the product owner made on-device TinyASR dictation and browser voices the defaults for new companies and for companies with no saved `SpeechSetting` row.
+  Migration `0273` alters column defaults only and performs no data migration, so every existing `SpeechSetting` row keeps its saved values.
   Dezk Managed AI setup keeps on-device TinyASR dictation and browser voices unless an administrator explicitly selects a cloud speech provider or turns voice off.
 - TinyASR also replaces Moonshine Tiny INT8 for unenrolled custom wake-word spotting and live capture previews, and the Moonshine ONNX assets are removed.
+- Wake-word checks and capture previews decode PCM in 1-second chunks, yielding to the worker task queue (`setTimeout(0)`) between chunks and after finish so incoming audio frames run before a pause preview is accepted.
+  Preloading selects `tinyasr-relaxed.wasm` only when `WebAssembly.validate` accepts relaxed SIMD, and otherwise preloads `tinyasr.wasm`.
+  When local dictation starts or `/voice` mode opens, the page posts `local-stt-warmup` so TinyASR loads while the member speaks their first sentence.
+- A read-only host tool `voice.status` (application guard) returns the member's latest browser voice diagnostics (dictation engine, voice mode, browser capabilities, read-aloud, wake counters, noise gate, preferences, and `last_error`).
+  Interactive `/chat/api/submit` requests attach a strictly validated closed snapshot (`<= 2 KiB`) that the content service holds only in bounded in-memory state per `(tenant, subject)`.
+  It carries no audio, transcripts, `lastHeard`, wake phrase text, keys, or URLs, is never persisted to disk, and is never injected into normal prompt tokens.
 - Single-threaded TinyASR performance on Firefox and Safari remains to be checked in follow-up browser testing.
 - This amendment does not cover multilingual TinyASR language packs or bundling the model inside the desktop installer (tracked separately).
 

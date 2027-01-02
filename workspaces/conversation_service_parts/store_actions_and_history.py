@@ -338,8 +338,14 @@ class StoreActionsAndHistoryMixin:
         cs = _cs()
         if 'spoken' in request and request['spoken'] is not True:
             raise cs.ProviderDenied('Invalid spoken mark.')  # ADR 0305: true or absent
+        voice_status = None
+        if 'voice_status' in request:
+            from ..voice_tools import validate_voice_status
+            voice_status = validate_voice_status(request['voice_status'])
         result = store.submit(owner['subject'], request['conversation'], request['request'], request['text'],
                               attachments=request.get('attachments'), spoken=request.get('spoken', False))
+        if voice_status is not None:
+            self.record_voice_status(owner, voice_status)
         self.changed(owner, request['conversation'])
         return result
 

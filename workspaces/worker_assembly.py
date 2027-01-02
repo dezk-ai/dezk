@@ -614,6 +614,19 @@ def conversation_history_tools(config, *, session, mode):
     return conversation_history_host_tools(ConversationHistoryToolExecutor(session.content))
 
 
+def voice_status_tools(config, *, session, mode):
+    """Expose the member's ephemeral browser voice diagnostic snapshot through the content broker."""
+    enabled = config.get('host_voice_status_tools', False)
+    if enabled is False:
+        return None
+    if enabled is not True:
+        raise ProviderDenied('Invalid voice status tool configuration.')
+    if mode.protocol_version != 2:
+        return None
+    from .voice_tools import VoiceStatusToolExecutor, voice_status_host_tools
+    return voice_status_host_tools(VoiceStatusToolExecutor(session.content))
+
+
 def attachment_tools(config, *, session, mode):
     """ADR 0141: the member's attached files, fetched into the workspace."""
     spool = config.get('attachment_spool')
@@ -820,6 +833,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
     room_files = room_file_tools(config, session=session, mode=mode)
     agent_messages = agent_message_tools(config, session=session, mode=mode)
     history = conversation_history_tools(config, session=session, mode=mode)
+    voice = voice_status_tools(config, session=session, mode=mode)
     # One source sequence for the turn; web results are capped inside it.
     connector_sources, web_sources = turn_source_recorders(session, wall)
     # ADR 0230: the guest's own web tools reach the company's provider
@@ -844,7 +858,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
             raise ProviderDenied('An assistant turn takes no browser tools.')
         executor = AnsweredExecutor(session.content, kind=assistant['kind'], key=assistant['key'])
         skills = {name: entry for name, entry in (skills or {}).items() if name in SHARED_HOST_TOOLS} or None
-        tools = merge_host_tools(history, skills, assistant_host_tools(executor, assistant['kind']))
+        tools = merge_host_tools(history, voice, skills, assistant_host_tools(executor, assistant['kind']))
         broker = build_broker(
             mode, session=session, ledger=ledger, profile=profile, transport=transport,
             policy_store=policy_store,
@@ -871,7 +885,7 @@ def assemble(config, *, session, ledger, audit, gate, policy_store=None, host_to
     # ADR 0296: browser screenshots for a model that reads images in tool results.
     from .model_workspace_images import browser_vision_tools
     vision = browser_vision_tools(host_tools, profile) or None
-    tools = merge_host_tools(host_tools, vision, schedules, room_files, agent_messages, history, skills, attached_files,
+    tools = merge_host_tools(host_tools, vision, schedules, room_files, agent_messages, history, voice, skills, attached_files,
                              extended, shown_files, desktop_alerts, egress, apps,
                              instructions, learned, goal_tools(config, session=session, mode=mode))
     broker = build_broker(

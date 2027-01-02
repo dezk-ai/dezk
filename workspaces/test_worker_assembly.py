@@ -78,7 +78,8 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
         flags = {name: True for name in ('host_schedule_tools', 'host_desktop_alert_tools',
                                           'host_egress_tools', 'host_app_tools', 'host_bot_instruction_tools',
                                           'host_personal_skill_tools', 'host_file_show_tools',
-                                          'host_conversation_history_tools', 'host_attached_skill_tools')}
+                                          'host_conversation_history_tools', 'host_voice_status_tools',
+                                          'host_attached_skill_tools')}
         owner = {**self.config['binding']['owner'], 'subject': str(uuid4()), 'workspace': str(uuid4())}
         flags['binding'] = {**self.config['binding'], 'owner': owner, 'generation': 3, 'run': str(uuid4())}
         for kind, summary in kind_summaries().items():
@@ -353,14 +354,18 @@ class WorkerAssemblyTests(CurrentLedgerSchema, ModelLedgerPostgreSQLFixture, Tes
                             for entry in tools.values()))
 
     def test_conversation_history_search_is_v2_only_and_can_be_disabled(self):
-        tools = self.assemble(host_conversation_history_tools=True).broker.host_tools
+        tools = self.assemble(host_conversation_history_tools=True, host_voice_status_tools=True).broker.host_tools
         self.assertEqual({name: (tool['action_class'], tool['execution']) for name, tool in tools.items()
                           if name != 'message_agent'},
-                         {f'conversation_history.{name}': ('connector', 'guest-called') for name in ('read', 'search')})
-        self.assertEqual(set(self.assemble(host_conversation_history_tools=False).broker.host_tools), {'message_agent'})
+                         {**{f'conversation_history.{name}': ('connector', 'guest-called') for name in ('read', 'search')},
+                          'voice.status': ('connector', 'guest-called')})
+        self.assertEqual(set(self.assemble(host_conversation_history_tools=False,
+                                           host_voice_status_tools=False).broker.host_tools), {'message_agent'})
         for invalid in ('yes', 1, {}):
             with self.subTest(invalid=invalid), self.assertRaises(ProviderDenied):
                 self.assemble(host_conversation_history_tools=invalid)
+            with self.subTest(invalid=invalid, tool='voice.status'), self.assertRaises(ProviderDenied):
+                self.assemble(host_voice_status_tools=invalid)
 
     def test_attached_skills_are_v2_only_and_can_be_disabled(self):
         tools = self.assemble(host_attached_skill_tools=True).broker.host_tools

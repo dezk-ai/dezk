@@ -12,7 +12,7 @@ export const WAKE_FALLBACK_RMS = 0.025;
 export const CAPTURE_SPEECH_PROB = 0.45;
 export const CAPTURE_FALLBACK_RMS = 0.03;
 
-export const PREVIEW_MAX_FRAMES = 160; // 160 * 32 ms = 5.12 s trailing capture window for live preview & endpointing
+export const PREVIEW_MAX_FRAMES = 96; // 96 * 32 ms = 3.07 s trailing capture window for live preview & endpointing
 
 export const MAX_PENDING_FRAMES = 96; // cap queued standby frames (~3 s) so slow model init or busy CPU never builds unbounded lag
 export const MAX_CAPTURE_PENDING_FRAMES = 3840; // hard ceiling (~120 s, matching MAX_SECONDS) so stalled capture cannot grow memory unboundedly
@@ -62,6 +62,12 @@ export type LocalSttTranscribeMessage = {
   lang?: string;
 };
 
+export type LocalSttWarmupMessage = {
+  type: 'local-stt-warmup';
+  baseUrl: string;
+  fileHashes?: Record<string, string>;
+};
+
 export type IncomingMessage =
   | InitMessage
   | ResetMessage
@@ -76,6 +82,7 @@ export type IncomingMessage =
   | WakeClearMessage
   | WakeCheckMessage
   | CapturePreviewMessage
+  | LocalSttWarmupMessage
   | LocalSttTranscribeMessage;
 
 export type StoredFrame = {samples: Float32Array; seq: number; isSpeech: boolean};

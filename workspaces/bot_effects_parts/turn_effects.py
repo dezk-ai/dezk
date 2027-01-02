@@ -54,6 +54,7 @@ EFFECT_FIELDS = {
     'personal_skill.draft': {'action', 'run', 'name', 'description', 'text'},
     'conversation.search': {'action', 'run', 'query', 'limit'},
     'conversation.read': {'action', 'run', 'conversation', 'message', 'offset'},
+    'voice.status': {'action', 'run'},
     'skill.list': {'action', 'run'},
     'skill.catalog.search': {'action', 'run', 'query', 'offset'},
     'skill.catalog.view': {'action', 'run', 'scope', 'catalog_id', 'revision', 'digest', 'file_path', 'offset'},
@@ -288,6 +289,7 @@ class TurnEffectsMixin:
 
     _DIRECT_EFFECT_HANDLERS = {
         'agent.goal': '_effect_agent_goal',
+        'voice.status': '_effect_voice_status',
         'assistant.call': '_effect_assistant',
         'assistant.poll': '_effect_assistant',
         'assistant.mark': '_effect_assistant',
@@ -348,6 +350,10 @@ class TurnEffectsMixin:
         'append': '_effect_append',
         'finish': '_effect_finish',
     }
+
+    def _effect_voice_status(self, action, request, grant, bot, opts):
+        """ADR 0305: return the member's latest ephemeral in-memory browser voice diagnostic snapshot."""
+        return self.content.read_voice_status(grant['owner'])
 
     def assistant_effect(self, action, request, owner, conversation, message, run, bot):
         """ADR 0209 phase 2: record an answered call of an assistant bot, read its

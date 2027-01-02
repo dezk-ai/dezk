@@ -78,6 +78,7 @@ export type Pending = {
   text: string;
   attachments?: string[];
   spoken?: true;
+  voice_status?: Record<string, unknown>;
 };
 
 export type Recent = {

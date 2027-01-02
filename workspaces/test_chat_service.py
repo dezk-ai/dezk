@@ -576,9 +576,29 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
         # The edge without a spool offers no upload.
         self.assertEqual((await self.client.post('/chat/attachments', data=b'x', headers={
             **headers, 'X-Attachment-Name': 'a.txt'})).status, 404)
+        sample_voice_status = {
+            'dictation': {'enabled': True, 'engine': 'local', 'streaming': False},
+            'mode': 'off', 'phase': 'idle',
+            'browser': {
+                'dictation_supported': True, 'voice_mode_supported': True, 'barge_in_supported': True,
+                'wake_supported': True, 'wasm_relaxed_simd': True, 'worker_active': False, 'local_stt_ready': False,
+            },
+            'read_aloud': {'offered': True, 'source': 'browser', 'auto_read': False, 'rate': 1.0, 'browser_voice_count': 0},
+            'wake': {
+                'allowed': True, 'active': False, 'engine': 'none', 'trained_samples': 0,
+                'audio_state': 'none', 'frames': 0, 'max_prob': 0.0, 'last_score': 0.0,
+                'loading': False, 'suspended': False,
+            },
+            'noise': {
+                'filter': 'normal', 'ambient_floor': 0.0, 'trigger': 0.035, 'mic_state': 'quiet',
+                'echo_cancellation': None, 'noise_suppression': None, 'auto_gain': None,
+            },
+            'preferences': {'interrupt': True, 'auto_send': False, 'send_delay_s': 0, 'pause_s': 0.7, 'idle_timeout_s': 30},
+            'last_error': '',
+        }
         submitted = await client.post('/chat/api/submit', json={
             'conversation': self.conversation, 'request': str(uuid4()), 'text': 'Read the plan.',
-            'attachments': [record['id']], 'spoken': True}, headers=headers)
+            'attachments': [record['id']], 'spoken': True, 'voice_status': sample_voice_status}, headers=headers)
         self.assertEqual(submitted.status, 200)
         turn = self.messages[-1]
         self.assertEqual(turn['text'], 'Read the plan.')
@@ -588,6 +608,10 @@ class ChatHTTPTests(ControllerAdmissionPostgreSQLFixture, IsolatedAsyncioTestCas
             self.assertEqual((await client.post('/chat/api/submit', json={
                 'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x', 'spoken': value},
                 headers=headers)).status, 404, value)
+        self.assertEqual((await client.post('/chat/api/submit', json={
+            'conversation': self.conversation, 'request': str(uuid4()), 'text': 'x',
+            'voice_status': {**sample_voice_status, 'lastHeard': 'never'}},
+            headers=headers)).status, 404)
         # The spool holds ciphertext under a key the content service keeps, and
         # the sent file now lives with its turn (ADR 0141).
         sealed = (spool.root / self.owner['subject'] / record['id']).read_bytes()
