@@ -882,14 +882,18 @@ class ScheduleAndMessageMixin:
         if type(spec) is not dict or not set(spec) <= {'prompt', 'due', 'every', 'until', 'calendar', 'name'}:
             raise cs.ProviderDenied('Invalid schedule proposal.')
         bot = self.turn_bot_version(owner, request['conversation'])
-        if not bot or bot.get('shared') or bot.get('kind') or not bot.get('bot'):
+        if not bot or not bot.get('bot'):
+            raise cs.ProviderDenied('Only your own agent can receive starter routines.')
+        bot_id = bot['bot']
+        self.bots.require_owner(owner, bot_id)
+        if self.bots.kind_of(owner, bot_id) is not None:
             raise cs.ProviderDenied('Only your own agent can receive starter routines.')
         try:
             routine = self.schedules.propose(
-                owner, request['conversation'], session_digest=content['digest'],
+                owner, request['conversation'], session_digest=content['payload']['session_digest'],
                 permission_revision=content['payload']['permission_revision'],
                 run=str(uuid.uuid4()), spec=spec, now=self.wall(),
-                bot=bot['bot'], timezone=timezone, paused=True)
+                bot=bot_id, timezone=timezone, paused=True)
         except cs.ScheduleRefused as exc:
             return {'saved': False, 'refused': exc.member or cs.SCHEDULE_EDIT_REFUSALS.get(
                 exc.field, 'Check the routine settings.'), 'field': exc.field}
