@@ -24,7 +24,8 @@ export type WorkerOut =
   | {type: 'wake-spot'; sessionId?: number; seq: number; score: number; source: 'hey_dezk' | 'custom'}
   | {type: 'wake-enroll-result'; sessionId?: number; requestId?: number; ok: boolean; template?: number[]; reason?: string}
   | {type: 'wake-result'; sessionId?: number; requestId?: number; text: string; startSeq?: number; checkedEndSeq?: number; aborted?: boolean; error?: string}
-  | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean};
+  | {type: 'capture-preview-result'; sessionId?: number; requestId?: number; text: string; resumed?: boolean}
+  | {type: 'local-stt-result'; requestId: number; text: string; error?: string};
 
 export type WorkerHandle = {
   worker: Worker;
@@ -53,6 +54,44 @@ let wakeLoadStartedAt = 0;
 let wakeLoadDeadline = 0;
 let wakeLoadLastLoaded = -1;
 let nextSessionId = 0;
+let nextLocalSttRequestId = 0;
+type PendingLocalStt = {
+  resolve: (text: string) => void;
+  reject: (err: Error) => void;
+  onProgress?: (loaded: number, total: number) => void;
+  timer: number;
+  startedAt: number;
+  deadline: number;
+  lastLoaded: number;
+};
+const pendingLocalStt = new Map<number, PendingLocalStt>();
+
+function rejectAllLocalStt(message: string) {
+  for (const [, entry] of pendingLocalStt) {
+    if (entry.timer) window.clearTimeout(entry.timer);
+    entry.reject(new Error(message));
+  }
+  pendingLocalStt.clear();
+}
+
+function extendLocalSttTimers(loaded: number, total: number) {
+  const now = Date.now();
+  for (const entry of pendingLocalStt.values()) {
+    entry.onProgress?.(loaded, total);
+    if (loaded <= entry.lastLoaded) continue;
+    entry.lastLoaded = loaded;
+    const capped = Math.min(entry.startedAt + WORKER_MAX_INIT_MS, now + WORKER_STALL_TIMEOUT_MS);
+    if (capped <= entry.deadline) continue;
+    entry.deadline = capped;
+    if (entry.timer) window.clearTimeout(entry.timer);
+    entry.timer = window.setTimeout(() => {
+      pendingLocalStt.forEach((p, id) => {
+        if (p === entry) pendingLocalStt.delete(id);
+      });
+      entry.reject(new Error('Local speech model took too long to load. Try again, or type your message.'));
+    }, Math.max(0, entry.deadline - now));
+  }
+}
 
 function settleWakeLoad(ok: boolean) {
   if (wakeLoadTimer) { window.clearTimeout(wakeLoadTimer); wakeLoadTimer = 0; }
@@ -209,7 +248,11 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
     handle.clearTimeout = clearInitTimeout;
     const fail = () => {
       clearInitTimeout();
-      if (sharedWorker === handle) { sharedWorker = null; settleWakeLoad(false); }
+      if (sharedWorker === handle) {
+        sharedWorker = null;
+        settleWakeLoad(false);
+        rejectAllLocalStt('Local dictation stopped unexpectedly. Try again, or type your message.');
+      }
       try { worker.terminate(); } catch { /* ignore */ }
       done(null);
       const fatal = handle.onFatal;
@@ -240,7 +283,10 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
             timeout = window.setTimeout(fail, Math.max(0, initDeadline - now));
           }
         }
-        if (sharedWorker === handle) extendWakeLoadTimer(msg.loaded);
+        if (sharedWorker === handle) {
+          extendWakeLoadTimer(msg.loaded);
+          extendLocalSttTimers(msg.loaded, msg.total);
+        }
         handle.onProgress?.(msg.loaded, msg.total);
         handle.onMessage?.(msg);
         return;
@@ -248,6 +294,17 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
       if (msg.type === 'ready') {
         clearInitTimeout();
         done(msg.neural);
+        return;
+      }
+      if (msg.type === 'local-stt-result') {
+        const entry = pendingLocalStt.get(msg.requestId);
+        if (entry) {
+          pendingLocalStt.delete(msg.requestId);
+          if (entry.timer) window.clearTimeout(entry.timer);
+          if (msg.error) entry.reject(new Error(msg.error));
+          else entry.resolve(msg.text);
+        }
+        handle.onMessage?.(msg);
         return;
       }
       if (msg.type === 'wake-ready') {
@@ -274,12 +331,54 @@ export function ensureVadWorker(preload?: WakePreloadSpec): WorkerHandle | null 
   return handle;
 }
 
+/* Transcribe 16 kHz mono Float32 PCM using the lazy TinyASR English WASM engine in the shared worker. */
+export async function transcribeWithLocalStt(
+  pcm: Float32Array,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<string> {
+  const handle = ensureVadWorker();
+  if (!handle) {
+    throw new Error('Local dictation is not supported in this browser. Ask your administrator to configure a speech provider.');
+  }
+  const ready = await handle.ready;
+  if (ready === null || sharedWorker !== handle) {
+    throw new Error('Local dictation could not start. Try again, or type your message.');
+  }
+  const requestId = ++nextLocalSttRequestId;
+  const startedAt = Date.now();
+  const deadline = startedAt + WAKE_MODEL_LOAD_TIMEOUT_MS;
+  return await new Promise<string>((resolve, reject) => {
+    const entry: PendingLocalStt = {
+      resolve,
+      reject,
+      onProgress,
+      startedAt,
+      deadline,
+      lastLoaded: -1,
+      timer: window.setTimeout(() => {
+        pendingLocalStt.delete(requestId);
+        reject(new Error('Local dictation timed out. Try again, or type your message.'));
+      }, WAKE_MODEL_LOAD_TIMEOUT_MS),
+    };
+    pendingLocalStt.set(requestId, entry);
+    const copy = pcm.slice();
+    handle.worker.postMessage({
+      type: 'local-stt-transcribe',
+      requestId,
+      baseUrl: vadDirUrl(),
+      fileHashes: vadFileHashes(),
+      pcm: copy,
+    }, [copy.buffer]);
+  });
+}
+
 /* Terminate the lazy Silero VAD worker when voice mode turns off or the composer unmounts. */
 export function terminateVadWorker() {
   if (!sharedWorker) return;
   const current = sharedWorker;
   sharedWorker = null;
   settleWakeLoad(false);
+  rejectAllLocalStt('Local dictation was cancelled.');
   wakeLoadPromise = null;
   current.clearTimeout();
   current.onMessage = current.onProgress = current.onFatal = null;

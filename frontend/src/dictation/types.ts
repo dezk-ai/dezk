@@ -22,8 +22,11 @@ export type WakeLoadState = {
   suspended: boolean;
 };
 
+export type DictationEngine = 'off' | 'provider' | 'local';
+
 export type VoiceSnapshot = {
   enabled: boolean;
+  engine?: DictationEngine;
   wakeAllowed: boolean;
   mode: VoiceModeKind;
   returnToWake: boolean;

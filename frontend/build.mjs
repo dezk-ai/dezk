@@ -57,6 +57,9 @@ const MODEL_FILES = [
   'ort-wasm-simd-threaded.mjs',
   'ort-wasm-simd-threaded.wasm',
   'silero_vad_v5.onnx',
+  'tinyasr-en.tzf.gz',
+  'tinyasr-relaxed.wasm',
+  'tinyasr.wasm',
 ];
 
 const FORCE = process.env.DEZK_BUILD_NO_CACHE === '1' || process.argv.includes('--force');

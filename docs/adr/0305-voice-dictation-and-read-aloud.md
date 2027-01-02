@@ -344,6 +344,23 @@ In voice mode (`/voice`), a member can interrupt talk-back by speaking.
   When interruption confirms after sustained speech (~224 ms, after a 350 ms playback-start grace window), read-aloud stops and the clip is encoded as 16 kHz mono WAV (`audio/wav`, checked by `RIFF....WAVE` header) and sent through the existing `/api/speech/transcribe` route under the same size, duration, audit and allowance bounds.
 - Leaving the tab, switching conversations, or turning voice mode off closes the microphone and terminates the VAD worker.
 
+## Owner decision of 2027-01-02
+
+Companies without a speech key can enable on-device browser dictation (`SpeechSetting.dictation_engine = "local"`).
+
+- A real-microphone benchmark on 2027-01-02 (8 Dezk prompts in Chrome) ruled out Moonshine Tiny (`q4/int8`, ~2/8 usable) and Moonshine Base (`q4/int8`, ~6/8 usable, 2x larger and slower).
+  TinyASR English v11 (Apache-2.0, `dkaraush/tinyasr` pinned by commit SHA and asset digests) passed with 8/8 usable transcripts in 216-836 ms.
+- On-device dictation runs TinyASR in the existing single-threaded same-origin WebAssembly worker (`vad-worker`), reusing `silero_vad_v5.onnx`.
+  No new COOP/COEP headers and no third-party origins are required.
+- The worker lazy-loads `tinyasr.wasm` (or `tinyasr-relaxed.wasm` when supported by `WebAssembly.validate`) and `tinyasr-en.tzf.gz` (~35 MiB gzipped) on demand from `'self'`.
+  Immutable `?m=<hash>` query strings let the browser cache the model across sessions.
+- No company speech key is required for local dictation.
+  Recordings stay inside the browser and are never sent to the Dezk host or a third-party provider.
+- While `dictation_engine = "local"`, `/api/speech/transcribe` and `/chat/speech/stream` refuse requests (404).
+- Server-side provider dictation (`dictation_engine = "provider"`) remains unchanged for Managed AI and BYOK configurations.
+- This amendment does not cover multilingual TinyASR language packs or bundling the model inside the desktop installer (tracked separately).
+  Single-threaded TinyASR execution on Firefox and Safari must be verified before enabling local dictation by default.
+
 ## Required behavioral tests
 
 - A clip from a member of a company with dictation off is refused before the provider is called, and no audit record of a provider call exists.

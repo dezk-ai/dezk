@@ -14,6 +14,9 @@ const MODEL_FILES = [
   'ort-wasm-simd-threaded.mjs',
   'ort-wasm-simd-threaded.wasm',
   'silero_vad_v5.onnx',
+  'tinyasr-en.tzf.gz',
+  'tinyasr-relaxed.wasm',
+  'tinyasr.wasm',
 ];
 
 const CACHE_DIR = resolve(import.meta.dirname, 'node_modules/.cache/agent-platform');

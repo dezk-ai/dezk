@@ -13,7 +13,8 @@ import {type WakeEnrollSession, startWakeEnrollment, wakeWordSupported} from '..
 import {WAKE_PHRASE} from '../wake-match';
 import {REQUIRED_ENROLL_SAMPLES} from '../wake-templates';
 import {closeVoiceCue, primeVoiceCue} from './cues';
-import type {VoiceModeKind, VoiceSnapshot, VoiceUiPhase, WakeLoadState} from './types';
+import {transcribeClipLocally} from './local-stt';
+import type {DictationEngine, VoiceModeKind, VoiceSnapshot, VoiceUiPhase, WakeLoadState} from './types';
 
 export const MAX_SECONDS = 120;
 export const MIN_SECONDS = 0.4;
@@ -85,6 +86,7 @@ export const EMPTY_WAKE_LOAD: WakeLoadState = {loading: false, stage: '', progre
 
 let snapshot: VoiceSnapshot = {
   enabled: false,
+  engine: 'off',
   wakeAllowed: true,
   mode: 'off',
   returnToWake: false,
@@ -379,11 +381,12 @@ export function setWakeStandby(on: boolean, why = '', persist = false) {
   else clearEndedTimer();
 }
 
-/* The company's switch from the shell; the route checks it again. */
-export function setDictation(on: boolean | undefined) {
+/* The company's switch and engine from the shell; server routes check again. */
+export function setDictation(on: boolean | undefined, engine?: DictationEngine) {
   const nextEnabled = !!on;
-  if (snapshot.enabled === nextEnabled) return;
-  updateVoiceSnapshot(prev => ({...prev, enabled: nextEnabled}));
+  const nextEngine: DictationEngine = !nextEnabled ? 'off' : (engine === 'local' ? 'local' : 'provider');
+  if (snapshot.enabled === nextEnabled && snapshot.engine === nextEngine) return;
+  updateVoiceSnapshot(prev => ({...prev, enabled: nextEnabled, engine: nextEngine}));
   updateVoiceCommand();
   if (!nextEnabled) {
     clearReturnToWake();
@@ -409,6 +412,9 @@ export function setWakeWordPolicy(on: boolean | undefined) {
 }
 
 export async function transcribe(blob: Blob, seconds: number): Promise<string> {
+  if (snapshot.engine === 'local') {
+    return await transcribeClipLocally(blob);
+  }
   const response = await fetch('/api/speech/transcribe', {
     method: 'POST', credentials: 'same-origin', body: blob,
     headers: {

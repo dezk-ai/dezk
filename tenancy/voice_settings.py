@@ -109,6 +109,7 @@ class SpeechAllowance(Protocol):
     def release(self, organization_id, seconds: int) -> None: ...
 
 BROWSER_VOICES = SpeechSetting.BrowserVoices
+DICTATION_ENGINES = SpeechSetting.DictationEngine
 BROWSER_VOICE_HELP = {
     BROWSER_VOICES.LOCAL_AND_ONLINE: 'Members can choose any voice of their browser. An online voice sends the reply '
                                      'text to the browser vendor.',
@@ -129,12 +130,18 @@ def _row(organization_id):
     return SpeechSetting.objects.filter(organization_id=organization_id).select_related('key', 'organization').first()
 
 
+def local_dictation_enabled(row):
+    """Whether this company enables on-device browser dictation (TinyASR, no host audio upload)."""
+    return bool(row is not None and row.dictation and row.dictation_engine == DICTATION_ENGINES.LOCAL)
+
+
 def dictation_endpoint(organization_id, row=None):
-    """The endpoint that a clip of this company goes to, or None when dictation is off or cannot work: no current key
-    version, or a provider origin that company security does not permit. Never a secret: the key reference names the
-    key store handle only."""
+    """The endpoint that a clip of this company goes to, or None when dictation is off, runs locally in the browser,
+    or cannot work: no current key version, or a provider origin that company security does not permit. Never a secret:
+    the key reference names the key store handle only."""
     row = _row(organization_id) if row is None else row
-    if row is None or not row.dictation or row.key is None or row.key.deleted_at is not None or not row.model:
+    if (row is None or not row.dictation or row.dictation_engine != DICTATION_ENGINES.PROVIDER
+            or row.key is None or row.key.deleted_at is not None or not row.model):
         return None
     from .model_access import origin_allowed
     from .model_provider_keys import current_version
@@ -168,21 +175,25 @@ def shell(member):
     from workspaces.speech_output import voice_choices_for
     from workspaces.speech_stream import supports_streaming
     if member is None:
-        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'provider_voice': False,
-                'voice_name': '', 'voice_choices': [], 'wake_word': False, 'streaming_dictation': False}
+        return {'browser_voices': BROWSER_VOICES.OFF, 'dictation': False, 'dictation_engine': 'off',
+                'provider_voice': False, 'voice_name': '', 'voice_choices': [], 'wake_word': False,
+                'streaming_dictation': False}
     row = _row(member.organization_id)
     endpoint = dictation_endpoint(member.organization_id, row)
-    dictation_on = endpoint is not None
+    local_on = local_dictation_enabled(row)
+    dictation_on = endpoint is not None or local_on
+    engine = 'local' if local_on else ('provider' if endpoint is not None else 'off')
     voice_ep = voice_endpoint(member.organization_id, row)
     return {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
             'dictation': dictation_on,
+            'dictation_engine': engine,
             'provider_voice': voice_ep is not None,
             'voice_name': voice_ep['voice'] if voice_ep is not None else '',
             'voice_choices': voice_choices_for(voice_ep['provider'], voice_ep['model'], voice_ep['voice'],
                                                base_url=voice_ep['base_url'])
             if voice_ep is not None else [],
             'wake_word': bool(dictation_on and (row is None or row.wake_word)),
-            'streaming_dictation': bool(dictation_on and supports_streaming(endpoint))}
+            'streaming_dictation': bool(endpoint is not None and supports_streaming(endpoint))}
 
 
 def snapshot(member):
@@ -204,9 +215,11 @@ def snapshot(member):
     payload = {'browser_voices': row.browser_voices if row else BROWSER_VOICES.LOCAL_AND_ONLINE,
                'browser_voice_choices': [{'value': value, 'label': label, 'help': BROWSER_VOICE_HELP[value]}
                                          for value, label in BROWSER_VOICES.choices],
-               'dictation': bool(row and row.dictation), 'key': str(row.key_id) if row and row.key_id else '',
+               'dictation': bool(row and row.dictation),
+               'dictation_engine': row.dictation_engine if row else DICTATION_ENGINES.PROVIDER,
+               'key': str(row.key_id) if row and row.key_id else '',
                'base_url': row.base_url if row else '', 'model': row.model if row else '',
-               'working': dictation_endpoint(member.organization_id, row) is not None,
+               'working': local_dictation_enabled(row) or (dictation_endpoint(member.organization_id, row) is not None),
                'keys': [{'id': str(key.pk), 'name': key.name, 'provider': key.provider,
                          'kind': ModelProviderKey.Provider(key.provider).label,
                          'managed': is_managed_named_key(
@@ -295,14 +308,23 @@ def _endpoint_checked(actor, enabled, key, base_url, model, use, suggested):
     return named, base_url, model
 
 
-def set_dictation(actor, enabled, key, base_url, model):
-    """Save the dictation switch and its endpoint. Turning dictation on needs a key of a matching kind, a permitted
-    base URL and a model; turning it off keeps the endpoint for later."""
+def set_dictation(actor, enabled, key, base_url, model, *, engine=None):
+    """Save the dictation switch, engine, and endpoint. Turning provider dictation on needs a key of a matching kind,
+    a permitted base URL and a model; turning local dictation on needs no key; turning either off keeps the saved
+    provider endpoint for later."""
     if type(enabled) is not bool:
         raise ValidationError('Choose on or off.')
+    chosen_engine = DICTATION_ENGINES.PROVIDER if engine is None else engine
+    if chosen_engine not in DICTATION_ENGINES.values:
+        raise ValidationError('Choose a speech provider or on-device dictation.')
     row = _locked_row(actor)
+    if chosen_engine == DICTATION_ENGINES.LOCAL:
+        row.dictation, row.dictation_engine, row.updated_by = enabled, DICTATION_ENGINES.LOCAL, actor
+        row.save()
+        return
     named, base_url, model = _endpoint_checked(actor, enabled, key, base_url, model, 'dictation', SUGGESTED_MODELS)
-    row.dictation, row.key, row.base_url, row.model, row.updated_by = enabled, named, base_url, model, actor
+    row.dictation, row.dictation_engine = enabled, DICTATION_ENGINES.PROVIDER
+    row.key, row.base_url, row.model, row.updated_by = named, base_url, model, actor
     row.save()
 
 
@@ -352,9 +374,17 @@ def company_voice_settings(request):
         return JsonResponse({'error': 'The request was not understood.'}, status=400)
     dictation = {'dictation', 'key', 'base_url', 'model'}
     provider_voice = {'provider_voice', 'voice_key', 'voice_base_url', 'voice_model', 'voice_name'}
+    engine_in_body = 'dictation_engine' in body if isinstance(body, dict) else False
+    local_dictation = (
+        isinstance(body, dict)
+        and 'dictation' in body
+        and body.get('dictation_engine') == DICTATION_ENGINES.LOCAL
+    )
     if (not isinstance(body, dict) or not body
-            or not body.keys() <= {'browser_voices', 'wake_word', *dictation, *provider_voice}
-            or (body.keys() & dictation and not dictation <= body.keys())
+            or not body.keys() <= {'browser_voices', 'wake_word', 'dictation_engine', *dictation, *provider_voice}
+            or (engine_in_body and 'dictation' not in body)
+            or (local_dictation and bool(body.keys() & {'key', 'base_url', 'model'}))
+            or (not local_dictation and (body.keys() & dictation) and not dictation <= body.keys())
             or (body.keys() & provider_voice and not provider_voice <= body.keys())):
         return JsonResponse({'error': 'The request was not understood.'}, status=400)
     try:
@@ -363,7 +393,11 @@ def company_voice_settings(request):
             if 'browser_voices' in body:
                 set_browser_voices(actor, body['browser_voices'])
             if 'dictation' in body:
-                set_dictation(actor, body['dictation'], body['key'], body['base_url'], body['model'])
+                if local_dictation:
+                    set_dictation(actor, body['dictation'], None, '', '', engine=DICTATION_ENGINES.LOCAL)
+                else:
+                    set_dictation(actor, body['dictation'], body['key'], body['base_url'], body['model'],
+                                  engine=body.get('dictation_engine'))
             if 'provider_voice' in body:
                 set_provider_voice(actor, body['provider_voice'], body['voice_key'], body['voice_base_url'],
                                    body['voice_model'], body['voice_name'])

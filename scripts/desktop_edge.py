@@ -42,6 +42,9 @@ VAD_ASSET_RESPONSE_LIMITS = {
     'tenancy/chat-assets/vad/melspectrogram.onnx': 2 * 1024 * 1024,
     'tenancy/chat-assets/vad/embedding_model.onnx': 3 * 1024 * 1024,
     'tenancy/chat-assets/vad/hey_dezk.onnx': 1024 * 1024,
+    'tenancy/chat-assets/vad/tinyasr.wasm': 2 * 1024 * 1024,
+    'tenancy/chat-assets/vad/tinyasr-relaxed.wasm': 2 * 1024 * 1024,
+    'tenancy/chat-assets/vad/tinyasr-en.tzf.gz': 40 * 1024 * 1024,
 }
 _VAD_ASSET_PATH = re.compile(
     r'^/(?:static|web-assets/release-[0-9a-f]{32})/(tenancy/chat-assets/vad/[A-Za-z0-9._-]+)\Z'

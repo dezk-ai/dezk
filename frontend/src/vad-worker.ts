@@ -12,6 +12,7 @@ import {
 import {createMoonshineState, decodeFramesWithMoonshine, initMoonshineModels, isMoonshineReady} from './vad-worker/moonshine';
 import {configureOww, createOwwState, initOwwModels, resetOwwState, runEnrollExtract as extractOwwTemplate, runOwwStep} from './vad-worker/oww';
 import {createSileroState, initSilero, resetSilero, scoreSileroFrame} from './vad-worker/silero';
+import {createTinyAsrState, initTinyAsr, transcribePcmWithTinyAsr} from './vad-worker/tinyasr';
 import {
   CAPTURE_FALLBACK_RMS, CAPTURE_SPEECH_PROB, FRAME_DRAIN_SLICE, type IncomingMessage, MAX_PENDING_FRAMES,
   MOONSHINE_MAX_TOKENS, MOONSHINE_PREVIEW_MAX_TOKENS, PREVIEW_MAX_FRAMES, type StoredFrame,
@@ -23,6 +24,7 @@ import {matchWakePhrase} from './wake-match';
 const silero = createSileroState();
 const oww = createOwwState();
 const moonshine = createMoonshineState();
+const tinyasr = createTinyAsrState();
 const buffers = createBufferState();
 const assetLoader = createAssetLoader((loaded, total) => {
   self.postMessage({type: 'load-progress', loaded, total});
@@ -348,6 +350,23 @@ self.onmessage = (event: MessageEvent<IncomingMessage>) => {
       queue = queue.then(async () => {
         try { await runCapturePreview(message.sessionId, message.requestId, reqEpoch, forPause); }
         finally { buffers.previewQueued = false; }
+      });
+      return;
+    }
+    case 'local-stt-transcribe': {
+      queue = queue.then(async () => {
+        try {
+          await initTinyAsr(tinyasr, message.baseUrl, message.fileHashes, assetLoader);
+          const text = transcribePcmWithTinyAsr(tinyasr, message.pcm, message.lang || 'en-US');
+          self.postMessage({type: 'local-stt-result', requestId: message.requestId, text});
+        } catch (err) {
+          self.postMessage({
+            type: 'local-stt-result',
+            requestId: message.requestId,
+            text: '',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       });
       return;
     }

@@ -12,6 +12,12 @@ export type VoiceProvider = {
   models: VoiceModelTemplate[];
 };
 
+export const LOCAL_DICTATION_PROVIDER = {
+  id: 'local',
+  label: 'On-device in browser (TinyASR, English)',
+  help: 'Runs TinyASR (English) locally in each member’s browser using WebAssembly. No API key is needed and recordings never leave the device. First use downloads about 35 MB from this server and caches it in the browser.',
+} as const;
+
 export const VOICE_PROVIDERS: VoiceProvider[] = [
   {
     id: 'openai',

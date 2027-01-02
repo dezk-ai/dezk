@@ -13,6 +13,9 @@ const EXPECTED_ASSET_BYTES: Record<string, number> = {
   'moonshine-vocab.json': 307260,
   'moonshine-tiny-encoder-int8.onnx': 7919835,
   'moonshine-tiny-decoder-int8.onnx': 20189512,
+  'tinyasr.wasm': 1017517,
+  'tinyasr-relaxed.wasm': 1012675,
+  'tinyasr-en.tzf.gz': 35370459,
 };
 
 function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {

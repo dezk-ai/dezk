@@ -15,6 +15,8 @@ const STAMP_PATH = resolve(HERE, 'node_modules/.cache/agent-platform/wake-models
 const HF_REV = 'a6da1241cd305dcd64eab1edbd615f2bb9aabb95';
 const HF_BASE = `https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/${HF_REV}`;
 const OWW_BASE = 'https://github.com/dscripka/openWakeWord/releases/download/v0.5.1';
+const TINYASR_REV = '8fe38ebb62eb4a3e20956a19eebe41331d333bcf';
+const TINYASR_BASE = `https://raw.githubusercontent.com/dkaraush/tinyasr/${TINYASR_REV}`;
 
 const REMOTE_FILES = [
   {
@@ -46,6 +48,24 @@ const REMOTE_FILES = [
     cacheName: 'oww-v0.5.1-embedding_model.onnx',
     outName: 'embedding_model.onnx',
     sha256: '70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f',
+  },
+  {
+    url: `${TINYASR_BASE}/web/tinyasr.wasm`,
+    cacheName: `tinyasr-${TINYASR_REV.slice(0, 12)}-tinyasr.wasm`,
+    outName: 'tinyasr.wasm',
+    sha256: 'db364aff66b3dfee701b678f1e87f44bdf838897ad719aa4cbd183fc2509cbeb',
+  },
+  {
+    url: `${TINYASR_BASE}/web/tinyasr-relaxed.wasm`,
+    cacheName: `tinyasr-${TINYASR_REV.slice(0, 12)}-tinyasr-relaxed.wasm`,
+    outName: 'tinyasr-relaxed.wasm',
+    sha256: 'e153915b0398af07b7c86c4335186bb874a1e2923022d00ced53fc6175411074',
+  },
+  {
+    url: `${TINYASR_BASE}/models/en.tzf.gz`,
+    cacheName: `tinyasr-${TINYASR_REV.slice(0, 12)}-en.tzf.gz`,
+    outName: 'tinyasr-en.tzf.gz',
+    sha256: '90099a89382206519d84202a902d818cac6779187932e2b1f4571c48ba314574',
   },
 ];
 

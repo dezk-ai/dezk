@@ -25,7 +25,8 @@ export function useShellPolicies(data: Bootstrap) {
   useEffect(() => setReadAloudCompany(shell.voice?.browser_voices, voiceOwner, Boolean(shell.voice?.provider_voice),
     shell.voice?.voice_name || '', shell.voice?.voice_choices || []),
     [shell.voice?.browser_voices, voiceOwner, shell.voice?.provider_voice, shell.voice?.voice_name, shell.voice?.voice_choices]);
-  useEffect(() => setDictation(shell.voice?.dictation), [shell.voice?.dictation]);
+  useEffect(() => setDictation(shell.voice?.dictation, shell.voice?.dictation_engine),
+    [shell.voice?.dictation, shell.voice?.dictation_engine]);
   useEffect(() => setWakeWordPolicy(shell.voice?.wake_word ?? shell.voice?.dictation), [shell.voice?.wake_word, shell.voice?.dictation]);
   useEffect(() => setStreamingDictation(shell.voice?.streaming_dictation), [shell.voice?.streaming_dictation]);
 }

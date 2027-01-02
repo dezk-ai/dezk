@@ -239,6 +239,17 @@ export async function installFakeWakeWorker(page: Page, {deferWorkerReady = fals
           }
           return;
         }
+        if (msg.type === 'local-stt-transcribe') {
+          w.localSttCalls = w.localSttCalls || [];
+          w.localSttCalls.push({requestId: msg.requestId, samples: msg.pcm?.length || 0, fileHashes: msg.fileHashes});
+          w.vadMessages.push('local-stt-transcribe');
+          queueMicrotask(() => this.onmessage?.({data: {
+            type: 'local-stt-result',
+            requestId: msg.requestId,
+            text: w.localSttNextText || 'Local transcript',
+          }}));
+          return;
+        }
         if (msg.type === 'capture-preview') {
           w.vadMessages.push(msg.forPause ? 'capture-preview:pause' : 'capture-preview');
           const reply = {

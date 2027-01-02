@@ -13,12 +13,13 @@ import {clearDeferredListenerReady, consumeDeferredEvent, markDeferredListenerRe
 import {syncReadAloudCompany, type BrowserVoices} from './read-aloud';
 import {ProviderVoiceTestButton} from './read-aloud/voice-picker';
 import {
-  VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf, voiceProviderUrl, voicesForOutputModel,
+  LOCAL_DICTATION_PROVIDER, VOICE_OUTPUT_PROVIDERS, VOICE_PROVIDERS, voiceOutputProviderOf, voiceProviderOf,
+  voiceProviderUrl, voicesForOutputModel,
 } from './voice-templates';
 
 type KeyChoice = {id: string; name: string; provider: 'openai-api' | 'openai'; kind: string; managed?: boolean};
 export type VoiceSnapshot = {browser_voices: BrowserVoices; browser_voice_choices: {value: BrowserVoices; label: string; help: string}[];
-  dictation: boolean; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
+  dictation: boolean; dictation_engine?: 'provider' | 'local'; key: string; base_url: string; model: string; working: boolean; keys: KeyChoice[]; openai_api_base: string;
   provider_urls?: Record<string, string>;
   managed_ai_tab?: string; managed_ai_tab_label?: string;
   suggested_models: Record<string, string>; provider_voice: boolean; voice_key: string; voice_base_url: string;
@@ -36,9 +37,11 @@ function openManagedSetupTab(manageTab: string) {
 function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) {
   const [data, setData] = useState(initial), [busy, setBusy] = useState(false), [status, setStatus] = useState<{text: string; row: string; error?: boolean}>({text: '', row: ''});
   const initialSaved = initial.keys.find(item => item.id === initial.key);
-  const initialProviderId = initial.key || initial.base_url
-    ? voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls)
-    : VOICE_PROVIDERS[0].id;
+  const initialProviderId = initial.dictation_engine === 'local'
+    ? LOCAL_DICTATION_PROVIDER.id
+    : (initial.key || initial.base_url
+      ? voiceProviderOf(initialSaved?.provider, initial.base_url, initial.provider_urls)
+      : VOICE_PROVIDERS[0].id);
   const initialProvider = VOICE_PROVIDERS.find(item => item.id === initialProviderId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
   const initialProviderEndpoint = voiceProviderUrl(initialProvider, initial.provider_urls);
   const initialDefaultModel = initial.model || initialProvider.models[0]?.id || initial.suggested_models[initialProvider.keyProvider] || '';
@@ -52,11 +55,12 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const list = useId();
   // Tracks an auto-filled preset/suggested model so switching providers refreshes it until the administrator edits it.
   const filled = useRef(initial.model ? '' : initialDefaultModel);
+  const isLocal = providerId === LOCAL_DICTATION_PROVIDER.id;
   const provider = VOICE_PROVIDERS.find(item => item.id === providerId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
   const providerEndpoint = voiceProviderUrl(provider, data.provider_urls);
   const destination = provider.keyProvider === 'openai-api' ? data.openai_api_base : (providerEndpoint || baseUrl.trim());
   const matchingKeys = data.keys.filter(item => item.provider === provider.keyProvider);
-  const isManaged = provider.id === 'dezk-managed-ai';
+  const isManaged = !isLocal && provider.id === 'dezk-managed-ai';
   const managedKey = isManaged ? matchingKeys.find(item => item.managed === true) : undefined;
   const chosen = isManaged ? managedKey : matchingKeys.find(item => item.id === key);
   const effectiveKey = chosen?.id || '';
@@ -66,6 +70,10 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   const preset = provider.models.find(item => item.id === model);
 
   function chooseProvider(nextId: string) {
+    if (nextId === LOCAL_DICTATION_PROVIDER.id) {
+      setProviderId(LOCAL_DICTATION_PROVIDER.id);
+      return;
+    }
     const next = VOICE_PROVIDERS.find(item => item.id === nextId) || VOICE_PROVIDERS[VOICE_PROVIDERS.length - 1];
     if (next.id === providerId) return;
     const managedKey = next.id === 'dezk-managed-ai'
@@ -112,14 +120,18 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
       syncReadAloudCompany(body.browser_voices, Boolean(body.provider_voice && body.voice_working),
         body.voice_name || '', Array.isArray(body.voice_choices) ? body.voice_choices : []);
       if (row === 'dictation') {
-        const nextSaved = (body.keys || []).find((item: KeyChoice) => item.id === body.key);
-        const nextPid = body.key || body.base_url ? voiceProviderOf(nextSaved?.provider, body.base_url || '', body.provider_urls) : providerId;
-        const nextProv = VOICE_PROVIDERS.find(item => item.id === nextPid) || provider;
-        const nextEndpoint = voiceProviderUrl(nextProv, body.provider_urls);
-        setProviderId(nextProv.id);
-        setKey(body.key || '');
-        setBaseUrl(nextEndpoint ? '' : (body.base_url || ''));
-        setModel(body.model || '');
+        if (body.dictation_engine === 'local') {
+          setProviderId(LOCAL_DICTATION_PROVIDER.id);
+        } else {
+          const nextSaved = (body.keys || []).find((item: KeyChoice) => item.id === body.key);
+          const nextPid = body.key || body.base_url ? voiceProviderOf(nextSaved?.provider, body.base_url || '', body.provider_urls) : providerId;
+          const nextProv = VOICE_PROVIDERS.find(item => item.id === nextPid) || provider;
+          const nextEndpoint = voiceProviderUrl(nextProv, body.provider_urls);
+          setProviderId(nextProv.id);
+          setKey(body.key || '');
+          setBaseUrl(nextEndpoint ? '' : (body.base_url || ''));
+          setModel(body.model || '');
+        }
         filled.current = '';
       }
       setStatus({text: done, row});
@@ -131,11 +143,17 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
   }
 
   const dictation = (enabled: boolean) => save(enabled
-    ? {dictation: true, key: effectiveKey || null, base_url: provider.keyProvider === 'openai' ? destination : '', model: model.trim()}
-    : {dictation: false, key: data.key || null, base_url: data.base_url, model: data.model},
+    ? (isLocal
+      ? {dictation: true, dictation_engine: 'local'}
+      : {dictation: true, dictation_engine: 'provider', key: effectiveKey || null, base_url: provider.keyProvider === 'openai' ? destination : '', model: model.trim()})
+    : (data.dictation_engine === 'local'
+      ? {dictation: false, dictation_engine: 'local'}
+      : {dictation: false, dictation_engine: 'provider', key: data.key || null, base_url: data.base_url, model: data.model}),
     enabled ? 'Saved. Members see the microphone the next time they open or reload Dezk.' : 'Saved. Dictation is off.', 'dictation');
-  const canEnable = Boolean(chosen && model.trim() && destination);
+  const canEnable = isLocal || Boolean(chosen && model.trim() && destination);
+  const savedIsLocal = data.dictation_engine === 'local';
   const dictationStatus: Status = !data.dictation ? {text: 'Off', tone: 'off'}
+    : savedIsLocal ? {text: 'On · On-device (TinyASR)', tone: 'ok'}
     : data.working ? {text: `On · ${saved?.name ?? 'key'} · ${data.model}`, tone: 'ok'} : {text: 'On, but cannot work now', tone: 'warn'};
   const notice = (row: string) => status.row === row && status.text
     ? <p role={status.error ? 'alert' : 'status'} className={status.error ? 'field-error small' : 'muted small'}>{status.text}</p>
@@ -143,15 +161,17 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
 
   return <section className="voice-settings connector-list" aria-label="Voice">
     <ConnectorRow id="voice-dictation" list={list} name="Dictation" glyph="D" status={dictationStatus}>
-      <p className="muted small">Members hold the microphone button to speak a message. Dezk sends each recording to the endpoint below with
-        your company's key, puts the text in the message box for the member to check, and keeps no recording.</p>
-      {!data.keys.length && <p className="muted small" id="voice-no-key">Add an OpenAI API key or an OpenAI-compatible key in Admin › Models › Company keys to use dictation.</p>}
+      <p className="muted small">Members hold the microphone button to speak a message. Dezk transcribes each recording with
+        your chosen speech provider or on-device in the browser, puts the text in the message box for the member to check, and keeps no recording.</p>
+      {!data.keys.length && !isLocal && <p className="muted small" id="voice-no-key">Add an OpenAI API key or an OpenAI-compatible key in Admin › Models › Company keys, or choose On-device in browser (TinyASR, English) without a key.</p>}
       <fieldset className="voice-settings-form" disabled={busy}>
         <label htmlFor="voice-provider">Speech provider</label>
-        <select id="voice-provider" value={provider.id} onChange={event => chooseProvider(event.target.value)}>
+        <select id="voice-provider" value={isLocal ? LOCAL_DICTATION_PROVIDER.id : provider.id} onChange={event => chooseProvider(event.target.value)}>
           {VOICE_PROVIDERS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+          <option value={LOCAL_DICTATION_PROVIDER.id}>{LOCAL_DICTATION_PROVIDER.label}</option>
         </select>
-        <p className="muted small">{provider.help}</p>
+        <p className="muted small">{isLocal ? LOCAL_DICTATION_PROVIDER.help : provider.help}</p>
+        {!isLocal && <>
         {!providerEndpoint && <>
           <label htmlFor="voice-base-url">Server URL</label>
           <input id="voice-base-url" type="url" value={baseUrl} placeholder="https://speech.example.com/v1"
@@ -194,12 +214,15 @@ function VoiceSettings({initial, csrf}: {initial: VoiceSnapshot; csrf: string}) 
           }}/>
           <p className="muted small" id="voice-model-help">The model that the endpoint serves, for example {provider.models[0]?.id || data.suggested_models[provider.keyProvider]}.</p>
         </details>
+        </>}
         <p className="muted small" id="voice-destination">
-          {destination
-            ? (provider.id === 'dezk-managed-ai'
-              ? <>Recordings go to Dezk Managed AI (<code>{destination}</code>).</>
-              : <>Recordings go to <code>{destination}</code>.</>)
-            : 'Enter a server URL to choose where recordings go.'}
+          {isLocal
+            ? 'Recordings stay in the member’s browser and are transcribed locally (English, ~35 MB first-use download from this server).'
+            : destination
+              ? (provider.id === 'dezk-managed-ai'
+                ? <>Recordings go to Dezk Managed AI (<code>{destination}</code>).</>
+                : <>Recordings go to <code>{destination}</code>.</>)
+              : 'Enter a server URL to choose where recordings go.'}
         </p>
         <div className="voice-settings-actions">
           {data.dictation

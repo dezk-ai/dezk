@@ -60,6 +60,14 @@ export type WakeEnrollExtractMessage = {type: 'wake-enroll-extract'; sessionId: 
 export type WakeClearMessage = {type: 'wake-clear'; upToSeq?: number};
 export type WakeCheckMessage = {type: 'wake-check'; sessionId: number; requestId: number; phrase?: string};
 export type CapturePreviewMessage = {type: 'capture-preview'; sessionId: number; requestId: number; forPause?: boolean};
+export type LocalSttTranscribeMessage = {
+  type: 'local-stt-transcribe';
+  requestId: number;
+  baseUrl: string;
+  fileHashes?: Record<string, string>;
+  pcm: Float32Array;
+  lang?: string;
+};
 
 export type IncomingMessage =
   | InitMessage
@@ -74,7 +82,8 @@ export type IncomingMessage =
   | WakeEnrollExtractMessage
   | WakeClearMessage
   | WakeCheckMessage
-  | CapturePreviewMessage;
+  | CapturePreviewMessage
+  | LocalSttTranscribeMessage;
 
 export type StoredFrame = {samples: Float32Array; seq: number; isSpeech: boolean};
 
