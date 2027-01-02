@@ -8,11 +8,12 @@ import {jobLabel, mountJobs, unended, type Job} from '../jobs';
 import {setRecapFacts} from '../recap';
 import type {RoutineEditResult} from '../routine-edit';
 import type {Routine} from '../routine-types';
+import {routineCreatePrompt, routineEditDraft} from '../routine-ui';
 import {mountRoutines} from '../routines';
 import type {Undone} from '../remembered';
 import type {SkillDraft} from '../skill-draft';
 import type {ChatTurn} from '../turn';
-import {currentBotId, isEpochActive} from './machine';
+import {currentBotId, isBotAvailable, isEpochActive} from './machine';
 import type {ChatContext} from './types';
 
 // The time between two reads of the visible jobs, and the time when none of them runs: another conversation of the
@@ -134,6 +135,18 @@ export function mountChatPanels(ctx: ChatContext) {
         composer.showNotice('Routines are made by asking the agent. Finish the request in the message box and send it.');
         composer.focus();
       });
+    },
+    quickAdd: async (owner, sentence) => {
+      if (state.machine.stopped || owner !== state.conversation || !isBotAvailable(state.machine)) return false;
+      const sent = await composer.submit(routineCreatePrompt(sentence), {preserveDraft: true});
+      if (sent) window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+      return sent;
+    },
+    askEdit: (owner, _item, label, when) => {
+      if (state.machine.stopped || owner !== state.conversation) return;
+      composer.setDraft(routineEditDraft(label, when));
+      window.dispatchEvent(new CustomEvent('platform:close-drawer'));
+      requestAnimationFrame(() => composer.focus());
     },
     cancel: async (owner, id) => {
       if (state.machine.stopped || owner !== state.conversation) throw new Error('Conversation changed.');

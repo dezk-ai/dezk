@@ -445,8 +445,10 @@ test('issue 248: the Admin assistant routines are in Agent settings: list, creat
   await openAgentSettings(page, 'Routines');
   const section = page.locator('#agent-settings #admin-routines');
   await expect(section).toBeVisible();
+  await expect(section.getByLabel('Type what should happen and when')).toBeVisible();
   const item = section.locator('.routine-item').first();
   await expect(item.locator('summary')).toHaveText('Weekly people summary');
+  await expect(item.getByRole('button', {name: 'Ask agent to edit: Weekly people summary'})).toBeVisible();
   await expect(item.locator('.routine-when')).toHaveText('Every Monday at 08:00 (Europe/Berlin)');
   await expect(item).toContainText('Next run:');
   await expect(item).toContainText('Last run:');

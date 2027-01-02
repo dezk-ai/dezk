@@ -870,16 +870,47 @@ test('the routine + says a routine is made by asking the bot', async ({page}) =>
   await shell(page);
   await page.evaluate(() => {
     const w = window as any;
-    w.added = 0;
+    w.added = 0; w.quickCalls = []; w.askEdits = []; w.allowQuick = false; w.holdQuick = false;
     const routines = w.PlatformChatView.mountRoutines(document.querySelector('#chat-schedules'),
-      {add: () => { w.added += 1; }, cancel: async () => {}});
-    routines.update('one', []);
+      {add: () => { w.added += 1; }, cancel: async () => {},
+       quickAdd: (conversation: string, sentence: string) => {
+         w.quickCalls.push({conversation, sentence});
+         if (w.holdQuick) return new Promise(resolve => { w.finishQuick = resolve; });
+         return w.allowQuick;
+       },
+       askEdit: (conversation: string, _item: any, label: string, when: string) => {
+         w.askEdits.push({conversation, label, when});
+       }});
+    routines.update('one', [{id: 'r1', name: 'Morning brief', prompt: 'Summarize inbox.', due: '2027-03-15T13:00:00Z', every_seconds: 86400}]);
     w.routines = routines;
   });
   await expect(page.locator('.routine-hint')).toHaveCount(0);
   await page.locator('#add-routine').click();
   expect(await page.evaluate(() => (window as any).added)).toBe(1);
   await expect(page.locator('.routine-hint')).toHaveText('Routines are made by asking the agent. Finish the request in the message box and send it.');
+  // One-sentence input keeps typed text on refusal, blocks double-Enter while pending, and clears on send.
+  const input = page.getByLabel('Type what should happen and when');
+  await input.fill('  Check inbox every weekday at 9am  ');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Your text was kept.');
+  await expect(input).toHaveValue('  Check inbox every weekday at 9am  ');
+  expect(await page.evaluate(() => (window as any).quickCalls)).toEqual([
+    {conversation: 'one', sentence: 'Check inbox every weekday at 9am'},
+  ]);
+  await page.evaluate(() => { (window as any).holdQuick = true; (window as any).allowQuick = true; });
+  await input.press('Enter');
+  await input.press('Enter');
+  expect(await page.evaluate(() => (window as any).quickCalls.length)).toBe(2);
+  await page.evaluate(() => (window as any).finishQuick(true));
+  await expect(input).toHaveValue('');
+  await expect(page.locator('.routine-quick-error')).toHaveCount(0);
+  // "Ask agent to edit" passes plain-text label and schedule without sending.
+  await page.getByRole('button', {name: 'Ask agent to edit: Morning brief'}).click();
+  const askEdits = await page.evaluate(() => (window as any).askEdits);
+  expect(askEdits.length).toBe(1);
+  expect(askEdits[0].conversation).toBe('one');
+  expect(askEdits[0].label).toBe('Morning brief');
+  expect(askEdits[0].when).toContain('Daily');
   // Another conversation does not inherit the hint.
   await page.evaluate(() => (window as any).routines.update('two', []));
   await expect(page.locator('.routine-hint')).toHaveCount(0);

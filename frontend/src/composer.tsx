@@ -45,7 +45,7 @@ function replaced(before: string, after: string) {
   return start + end < Math.min(3, before.length);
 }
 type PastedEntry = {id: string; marker: string; file: File};
-type SubmitOptions = {hasServerAttachments?: boolean};
+type SubmitOptions = {hasServerAttachments?: boolean; preserveDraft?: boolean};
 type Handle = {draft: (text: string) => void; show: (text: string, spoken?: boolean) => void; clearFiles: () => void; setConversation: (id: string | null, adoptUnsaved?: boolean) => void; focus: () => void; submit: (text?: string, options?: SubmitOptions) => Promise<boolean>; start: (note: StartNote) => void; notice: (text: string) => void};
 /* Owner request 2026-10-23: a command's outcome is plain to see. A finished change
  * shows a check in the success colour, a refusal a cross in the danger colour; a neutral answer
@@ -578,7 +578,13 @@ const Composer = forwardRef<Handle, {actions: Actions; disabled: boolean; canCre
       recall.current = null;
     },
     focus: () => { if (!voiceMode()) input.current?.focus(); },
-    submit: (value, options) => {if (value !== undefined) change(value); return submit(value, value, false, undefined, false, !!options?.hasServerAttachments);},
+    submit: (value, options) => {
+      if (options?.preserveDraft) {
+        return submit(value, undefined, false, [], false, true);
+      }
+      if (value !== undefined) change(value);
+      return submit(value, value, false, undefined, false, !!options?.hasServerAttachments);
+    },
     start: setStartNote, notice: (text: string) => setNotice({text, tone: 'info'})}));
   const canSend = !disabled && !busy && !offline && !!text.trim();
   const currentModelBase = modelPicker?.current ? (modelPicker.current_label || modelLabel(modelPicker, modelPicker.current)) : '';

@@ -117,7 +117,7 @@ code{font-family:var(--mono);font-size:0.75rem;background:var(--surface);padding
 .chat-schedule .routine-delete-trigger{grid-column:3;grid-row:1;width:30px;height:30px;padding:0;font-size:1.3125rem}
 .chat-schedule>.room-confirm{grid-column:1/-1;margin-top:6px;padding:10px;border:1px solid var(--danger);background:var(--bubble);line-height:1.4}
 .routine-error{grid-column:1/-1;margin:6px 0 0;color:var(--danger);font-size:0.75rem;overflow-wrap:anywhere}
-@media(max-width:700px),(pointer:coarse){.chat-schedule .routine-buttons button{min-height:44px;padding:0 10px}.chat-schedule .routine-delete-trigger{width:44px;height:44px}}
+@media(max-width:700px),(pointer:coarse){.chat-schedule .routine-buttons button{min-height:44px;padding:0 10px}.chat-schedule .routine-delete-trigger{width:44px;height:44px}.routine-quick-add{flex-wrap:wrap}.routine-quick-input,.routine-quick-submit{min-height:44px}}
 
 /* Drawers: plugins, account, bots */
 #drawers{display:contents}
@@ -1393,6 +1393,10 @@ html[data-popout] .console-top{display:none}
 .assistant-routines{display:grid;gap:6px;min-width:0}
 .assistant-routines p{margin:0}
 .routine-note{margin:0}
+.routine-quick-add{display:flex;gap:6px;align-items:center;margin:8px 0 10px}
+.routine-quick-input{flex:1 1 auto;min-width:0;font-size:0.8125rem}
+.routine-quick-submit{flex:0 0 auto;width:auto;margin:0;white-space:nowrap;font-size:0.75rem}
+.routine-quick-error{margin:0 0 8px}
 .routine-starters{margin:4px 0 0}
 .routine-edit .routine-cost{color:var(--muted)}
 .routine-results{display:grid;align-content:start;gap:8px;min-width:0;padding:16px;overflow-y:auto}

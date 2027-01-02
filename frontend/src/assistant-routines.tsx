@@ -145,8 +145,10 @@ type Editing = {key: string; form: RoutineForm; revision?: number; focus: 'name'
 /** One assistant's routines in the bot panel's Routines view. `api` is the assistant's routines API.
  * `target` is the assistant bot's Routines view (owner, 2026-11-25), in place of the assistant page's panel;
  * that view has no About section, so `about` is left out there. */
-export function AssistantRoutines({api, assistant, open, about, target, prefill, onResults, onSaved, onListing}: {api: string;
+export function AssistantRoutines({api, assistant, open, about, target, prefill, onQuickAdd, onAskEdit, onResults, onSaved, onListing}: {api: string;
     assistant: AssistantKind; open: boolean; about?: string; target?: HTMLElement | null; prefill?: Prefill | null;
+    onQuickAdd?: (sentence: string) => Promise<boolean> | boolean;
+    onAskEdit?: (routine: {name: string; schedule_text: string}) => void;
     onResults: (id: string) => void; onSaved?: () => void; onListing?: (listing: Listing) => void}) {
   const panelHost = usePanelHost(open && target === undefined, 'routines');
   const host = target === undefined ? panelHost : open ? target : null;
@@ -217,6 +219,7 @@ export function AssistantRoutines({api, assistant, open, about, target, prefill,
     <RoutineSection listId={`${assistant}-routine-list`}
       add={canCreate ? {id: `${assistant}-add-routine`, label: 'Add a routine', title: 'New routine', disabled: editing?.key === 'new',
         onClick: () => startNew(blankForm(listing!.time_zone, {kind: kindsFor(listing!).includes('days') ? 'days' : kindsFor(listing!)[0], days: [0], start: '08:00'}))} : undefined}
+      quickAdd={canCreate && onQuickAdd ? {disabled: editing?.key === 'new', onSubmit: onQuickAdd} : undefined}
       note={<><RoutineNote more={about ? {controls: about, open: () => showAbout(about)} : undefined}>Runs read-only on a schedule; uses the company model.</RoutineNote>
         <Slot name="routine.note" props={{place: 'limit', listing}}/></>}
       status={<>{error && <p className="error" role="alert">{error}</p>}
@@ -237,6 +240,7 @@ export function AssistantRoutines({api, assistant, open, about, target, prefill,
         edit={{editing: editing?.key === routine.id, open: () => { setError(''); setNotice('');
           setEditing({key: routine.id, revision: routine.revision, form: scheduleForm(listing, routine), focus: 'name', focusKey: Date.now()}); },
           editor: editing?.key === routine.id && editor(editing, `Edit routine: ${routine.name}`)}}
+        askEdit={onAskEdit ? () => onAskEdit(routine) : undefined}
         remove={{run: () => change({action: 'delete', routine: routine.id}, 'Routine deleted.'),
           question: deleteQuestion(routine.name, 'Its results stay until they expire.')}}/>)}
     </RoutineSection>

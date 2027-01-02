@@ -1098,6 +1098,18 @@ test('routine suggestion: the card opens the shared routine editor filled in, an
   // A saved routine reads bot-state again, so the card says so.
   await expect.poll(() => reads).toBeGreaterThan(1);
   await expect(card).toContainText('You saved a routine with this name and question.');
+  // Ask agent to edit opens a pre-filled, unsent draft naming that routine.
+  await page.locator('#admin-routines .routine-item').getByRole('button', {name: 'Ask agent to edit: Daily active users'}).click();
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await expect(page.locator('#chat-text')).toHaveValue(/^Edit the routine "Daily active users"/);
+  await page.locator('#chat-text').fill('unsent admin draft');
+  await page.locator('#agent-pill').click();
+  await page.locator('#agent-settings').getByRole('tab', {name: 'Routines'}).click();
+  const quick = page.locator('#admin-routines').getByLabel('Type what should happen and when');
+  await quick.fill('Summarize new invites every Monday at 9am');
+  await quick.press('Enter');
+  await expect(page.locator('#agent-settings')).toBeHidden();
+  await expect(page.locator('#chat-text')).toHaveValue('unsent admin draft');
 });
 
 test('speakers: a bot chat names you and the bot with the time, and tints your message', async ({page}) => {
